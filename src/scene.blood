@@ -34,6 +34,15 @@ pub fn Camera.world(c: Camera, sx: f32, sy: f32) -> (f32, f32) {
     ((a + b) * 0.5, (b - a) * 0.5)
 }
 
+/// Outlines of whoever stands behind a wall.
+pub const HERO_GHOST: u32 = 0x78d0ff
+pub const MONSTER_GHOST: u32 = 0xe84838
+pub const HOVER_GHOST: u32 = 0xffa070
+
+/// One outline pixel of a figure, shown only if a wall was drawn over it later.
+@derive(Copy)
+struct Ghost { at: u64, color: u32, turn: u64 }
+
 pub struct Scene {
     tiles: rpg.tiles.Tiles
     pub fig: rpg.figure.Figure
@@ -43,10 +52,18 @@ pub struct Scene {
     lights: Vec<rpg.gfx.Light> = []
     /// The path of the hero's weapon, newest first: middle of the blade, tip and strength.
     trail: Vec<((f32, f32), (f32, f32), u32)> = []
+    ghosts: Vec<Ghost> = []
+    /// Top left corner of each sprite in `ghosts`.
+    corners: Vec<(i64, i64)> = []
+    /// The turn on which a wall last covered each pixel, and on which a figure last did.
+    cover: Vec<u64>
+    owner: Vec<u64>
+    /// Counts figures and walls in the order they are drawn, and never starts over.
+    turn: u64 = 0
 }
 
 pub fn Scene.new() -> Scene {
-    Scene { tiles: rpg.tiles.build(), fig: rpg.figure.Figure.new(), glow: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), 0.0f32) }
+    Scene { tiles: rpg.tiles.build(), fig: rpg.figure.Figure.new(), glow: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), 0.0f32), cover: Vec.filled((rpg.gfx.W * rpg.gfx.H).to_u64(), 0u64), owner: Vec.filled((rpg.gfx.W * rpg.gfx.H).to_u64(), 0u64) }
 }
 
 pub fn Scene.reset(mut s: Scene) {
@@ -105,6 +122,8 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
     let cy = rpg.map.cell(cam.y)
     s.lights.clear()
     s.trail.clear()
+    s.ghosts.clear()
+    s.corners.clear()
     let me = cam.at(g.hero.x, g.hero.y, 0.5)
     let flicker = 1.0 + (time * 9.0).sin() * 0.02 + (time * 23.0).sin() * 0.02
     s.lights.push(rpg.gfx.Light { x: me.0.to_f32(), y: me.1.to_f32(), radius: 250.0, r: 0.98 * flicker, g: 0.82 * flicker, b: 0.62 * flicker })
@@ -165,6 +184,11 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
 
     c.light(s.lights, (0.13, 0.13, 0.19), mut s.grid)
 
+    for q in s.ghosts {
+        // Someone standing in front hides the outline of whoever is behind them.
+        if s.cover[q.at] > q.turn && s.owner[q.at] == q.turn { c.px[q.at] = q.color }
+    }
+
     // Things that give off light are drawn after the darkness.
     for i in 1..std.num.max(s.trail.len(), 1) {
         let a = s.trail[i - 1]
@@ -194,13 +218,49 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
     }
 }
 
-priv fn Scene.draw_wall(s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, x: i64, y: i64) {
+/// Remember the outline of the figure just drawn with its feet at `x, y`.
+priv fn Scene.trace(mut s: Scene, x: i64, y: i64, color: u32) {
+    let (ox, oy) = rpg.figure.corner(x, y)
+    s.turn += 1
+    s.corners.push((ox, oy))
+    for v in std.num.max(0i64, 0 - oy)..std.num.min(rpg.figure.SIZE, rpg.gfx.H - oy) {
+        for u in std.num.max(0i64, 0 - ox)..std.num.min(rpg.figure.SIZE, rpg.gfx.W - ox) {
+            let part = s.fig.part(u, v)
+            if part == .Empty { continue }
+            let at = ((oy + v) * rpg.gfx.W + ox + u).to_u64()
+            s.owner[at] = s.turn
+            if part == .Edge { s.ghosts.push(Ghost { at, color, turn: s.turn }) }
+        }
+    }
+}
+
+/// Mark the pixels a wall covers, if any figure so far could be behind it.
+priv fn Scene.hide(mut s: Scene, x: i64, y: i64, tall: bool, kind: u64) {
+    let w: i64 = 48
+    let h = 24 + (if tall { rpg.tiles.WALL } else { rpg.tiles.STUB })
+    let near = false
+    for q in s.corners {
+        if q.0 < x + w && x < q.0 + rpg.figure.SIZE && q.1 < y + h && y < q.1 + rpg.figure.SIZE { near = true }
+    }
+    if !near { return }
+    s.turn += 1
+    for v in std.num.max(0i64, 0 - y)..std.num.min(h, rpg.gfx.H - y) {
+        for u in std.num.max(0i64, 0 - x)..std.num.min(w, rpg.gfx.W - x) {
+            let i = (v * w + u).to_u64()
+            let p = if tall { s.tiles.walls[kind].px[i] } else { s.tiles.stubs[kind].px[i] }
+            if p != 0 { s.cover[((y + v) * rpg.gfx.W + x + u).to_u64()] = s.turn }
+        }
+    }
+}
+
+priv fn Scene.draw_wall(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, x: i64, y: i64) {
     let pillar = g.level.is_open(x - 1, y) && g.level.is_open(x, y - 1) && g.level.is_open(x + 1, y) && g.level.is_open(x, y + 1)
     let cut = !pillar && !g.level.is_tall(x, y)
     let k = (s.glow[rpg.map.idx(x, y)] * 256.0).to_u32()
     let kind = (rpg.tiles.noise(x, y, 6) * 4.0).to_u64()
     let p = cam.at(x.to_f32(), y.to_f32(), 0.0)
     if cut { c.blit(s.tiles.stubs[kind], p.0 - 24, p.1 - rpg.tiles.STUB, k) } else { c.blit(s.tiles.walls[kind], p.0 - 24, p.1 - rpg.tiles.WALL, k) }
+    s.hide(p.0 - 24, p.1 - (if cut { rpg.tiles.STUB } else { rpg.tiles.WALL }), !cut, kind)
 }
 
 /// Where a torch's flame sits on screen.
@@ -334,6 +394,7 @@ priv fn Scene.draw_monster(mut s: Scene, mut c: rpg.gfx.Canvas, m: rpg.sim.Monst
     let tint: u32 = if m.flash > 0.0 { 0xffffff } else if dead { 0x100808 } else { 0xff7020 }
     let k: u32 = if m.flash > 0.0 { 170 } else if dead { 90 } else { (anger * 110.0).to_u32() }
     s.fig.draw(mut c, p.0, p.1, tint, k, if m.id == hover && !dead { 0xff6040 } else { 0x0c0808 })
+    if !dead { s.trace(p.0, p.1, if m.id == hover { HOVER_GHOST } else { MONSTER_GHOST }) }
 }
 
 priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, time: f32) {
@@ -370,6 +431,7 @@ priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, ca
     rpg.figure.hero(mut s.fig, q, outfit(h))
     let tint: u32 = if dodging { 0xa0d8ff } else { 0xff2020 }
     s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
+    if !dead { s.trace(p.0, p.1, HERO_GHOST) }
 }
 
 /// Lean back to load the heavy blow, then throw the body into it.

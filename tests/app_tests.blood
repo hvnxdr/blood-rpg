@@ -257,3 +257,41 @@ test "clearing a floor leads down, and dying there starts it again as it was ent
     assert a.game.hero.gold == 50 && a.game.hero.level == 1
     assert a.game.mons[0].x == first.x && a.game.mons[0].life == first.life
 }
+
+fn count(c: rpg.gfx.Canvas, color: u32) -> u64 {
+    let n: u64 = 0
+    for p in c.px { if p == color { n += 1 } }
+    n
+}
+
+/// A room with the hero just behind a pillar or in the open, and a skeleton beside them.
+fn behind_pillar(hidden: bool) -> rpg.app.App {
+    for seed in 0..40 {
+        let a = rpg.app.App.new(seed)
+        for q in a.game.level.rooms {
+            let x = q.x + q.w - 3
+            let y = q.y + q.h - 3
+            if a.game.level.is_open(x, y) || !a.game.level.is_open(x + 1, y) || !a.game.level.is_open(x, y + 1) { continue }
+            let back: f32 = if hidden { 0.4 } else { 2.0 }
+            a.game.mons.clear()
+            a.game.hero.x = x.to_f32() - back
+            a.game.hero.y = y.to_f32() - back
+            a.game.mons.push(rpg.sim.Monster { id: 900, kind: .Skeleton, x: a.game.hero.x - 0.3, y: a.game.hero.y + 0.3, life: 50.0, max_life: 50.0, power: 0.1, mood: .Stagger, stun: 99.0 })
+            a.help = false
+            a.map_open = false
+            for _ in 0..90 { a.tick() }
+            return a
+        }
+    }
+    rpg.app.App.new(0)
+}
+
+test "the hero and monsters show as outlines behind a wall, and only there" {
+    let c = rpg.gfx.Canvas.new()
+    let a = behind_pillar(true)
+    a.draw(mut c)
+    assert count(c, rpg.scene.HERO_GHOST) > 30 && count(c, rpg.scene.MONSTER_GHOST) > 30
+    let b = behind_pillar(false)
+    b.draw(mut c)
+    assert count(c, rpg.scene.HERO_GHOST) == 0 && count(c, rpg.scene.MONSTER_GHOST) == 0
+}

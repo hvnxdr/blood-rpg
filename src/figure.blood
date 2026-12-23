@@ -94,18 +94,31 @@ pub fn Figure.capsule(mut g: Figure, a: (f32, f32, f32), b: (f32, f32, f32), ra:
     }
 }
 
+@derive(Copy, Eq)
+pub enum Part { Empty, Body, Edge }
+
+/// What the sprite has at a pixel. The edge is the ring just outside the body.
+pub fn Figure.part(g: Figure, u: i64, v: i64) -> Part {
+    if u < 1 || v < 1 || u >= SIZE - 1 || v >= SIZE - 1 { return .Empty }
+    let i = (v * SIZE + u).to_u64()
+    let row = SIZE.to_u64()
+    if g.col[i] != 0 { return .Body }
+    if g.col[i - 1] != 0 || g.col[i + 1] != 0 || g.col[i - row] != 0 || g.col[i + row] != 0 { .Edge } else { .Empty }
+}
+
+/// The canvas position of the sprite's top left corner when its feet are at `x, y`.
+pub fn corner(x: i64, y: i64) -> (i64, i64) { (x - MID.to_i64(), y - FOOT.to_i64()) }
+
 /// Put the sprite on the canvas with its feet at `x, y`, wrapped in a dark outline.
 /// `tint` is mixed in by `k / 256`.
 pub fn Figure.draw(g: Figure, mut c: rpg.gfx.Canvas, x: i64, y: i64, tint: u32, k: u32, edge: u32) {
-    let ox = x - MID.to_i64()
-    let oy = y - FOOT.to_i64()
+    let (ox, oy) = corner(x, y)
     for v in 1..SIZE - 1 {
         for u in 1..SIZE - 1 {
-            let i = (v * SIZE + u).to_u64()
-            if g.col[i] != 0 {
-                c.put(ox + u, oy + v, rpg.gfx.mix(g.col[i] & 0xffffff, tint, k))
-            } else if g.col[i - 1] != 0 || g.col[i + 1] != 0 || g.col[i - SIZE.to_u64()] != 0 || g.col[i + SIZE.to_u64()] != 0 {
-                c.put(ox + u, oy + v, edge)
+            match g.part(u, v) {
+                .Empty => {},
+                .Body => c.put(ox + u, oy + v, rpg.gfx.mix(g.col[(v * SIZE + u).to_u64()] & 0xffffff, tint, k)),
+                .Edge => c.put(ox + u, oy + v, edge),
             }
         }
     }
