@@ -289,15 +289,19 @@ priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, ca
     let p = cam.at(h.x, h.y, 0.0)
     let dead = g.phase == .Dead
     if !dead { c.ellipse(p.0, p.1, 13, 6, 0, 140u32) }
-    s.fig.begin(h.face, 1.08, if dead { std.f32.min(h.act_t * 4.0, 1.5) } else { 0.0 })
     let along = h.act_t / h.act_len
+    let dodging = !dead && h.act == .Dodge
+    // Topple when dead; lean hard into a dodge.
+    let tilt = if dead { std.f32.min(h.act_t * 4.0, 1.5) } else if dodging { (along * 3.14).sin() * -0.75 } else { 0.0 }
+    s.fig.begin(h.face, 1.08, tilt)
     let q = rpg.figure.Pose {
-        walk: h.walk, moving: h.moving, time,
+        walk: if dodging { h.walk + along * 0.5 } else { h.walk }, moving: h.moving || dodging, time,
         strike: if !dead && h.act == .Swing { along } else { -1.0 },
         cast: if !dead && h.act == .Cast { along } else { -1.0 },
     }
     rpg.figure.hero(mut s.fig, q, outfit(h))
-    s.fig.draw(mut c, p.0, p.1, 0xff2020, if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
+    let tint: u32 = if dodging { 0xa0d8ff } else { 0xff2020 }
+    s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
 }
 
 priv fn Scene.draw_bolt(mut s: Scene, mut c: rpg.gfx.Canvas, b: rpg.sim.Bolt, cam: Camera) {

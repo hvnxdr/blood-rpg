@@ -127,3 +127,48 @@ test "loot against a wall can always be picked up" {
     }
     assert tried > 400
 }
+
+test "a dodge moves fast, cannot be hurt, and has to recover" {
+    let g = rpg.sim.Game.new(5)
+    g.mons.clear()
+    let x = g.hero.x
+    let life = g.hero.life
+    // An arrow that would hit almost at once.
+    g.bolts.push(rpg.sim.Bolt { x: x + 0.8, y: g.hero.y, vx: -6.5, vy: 0.0, dmg: 50, ttl: 1.0, from_hero: false })
+    g.command(.Dodge { x: x + 5.0, y: g.hero.y })
+    for _ in 0..17 { g.tick() }
+    assert g.hero.x - x > 1.8
+    assert g.hero.life == life
+    assert g.hero.act == .Ready
+    let after = g.hero.x
+    g.command(.Dodge { x: x + 9.0, y: g.hero.y })
+    g.tick()
+    assert g.hero.x == after
+    for _ in 0..60 { g.tick() }
+    g.command(.Dodge { x: x - 9.0, y: g.hero.y })
+    assert g.hero.act == .Dodge
+}
+
+test "a dodge never goes through a wall" {
+    for seed in 0..10 {
+        let g = rpg.sim.Game.new(seed)
+        g.mons.clear()
+        for i in 0..60u64 {
+            let a = i.to_f32() * 2.4
+            g.command(.Dodge { x: g.hero.x + a.cos() * 5.0, y: g.hero.y + a.sin() * 5.0 })
+            for _ in 0..56 {
+                g.tick()
+                assert g.level.fits(g.hero.x, g.hero.y, 0.2)
+            }
+        }
+    }
+}
+
+test "dodging out of a spell gives the mana back" {
+    let g = rpg.sim.Game.new(4)
+    let full = g.hero.mana
+    g.command(.Cast { x: g.hero.x + 1.0, y: g.hero.y })
+    g.command(.Dodge { x: g.hero.x + 1.0, y: g.hero.y })
+    for _ in 0..30 { g.tick() }
+    assert g.hero.mana == full && g.bolts.is_empty()
+}

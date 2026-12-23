@@ -58,8 +58,10 @@ pub fn decode(b: Vec<u8>) -> Event {
         0x300 => {
             // Byte 37 is set when the key is only repeating.
             if b[37] != 0u8 { return .None }
-            key(u32_at(b, 24))
+            let code = u32_at(b, 24)
+            if is_shift(code) { Event.Game(rpg.app.Input.Shift(true)) } else { key(code) }
         },
+        0x301 => if is_shift(u32_at(b, 24)) { Event.Game(rpg.app.Input.Shift(false)) } else { .None },
         0x400 => Event.Game(rpg.app.Input.Mouse { x: f32_at(b, 28), y: f32_at(b, 32) }),
         0x401 => match b[24] {
             1 => Event.Game(.LeftDown),
@@ -75,6 +77,8 @@ pub fn decode(b: Vec<u8>) -> Event {
     }
 }
 
+priv fn is_shift(scancode: u32) -> bool { scancode == 225 || scancode == 229 }
+
 /// Scancodes name a place on the keyboard, so the keys stay put on other layouts.
 priv fn key(scancode: u32) -> Event {
     let k: rpg.app.Key = match scancode {
@@ -88,6 +92,9 @@ priv fn key(scancode: u32) -> Event {
         41 => .Escape,
         19 => .Pause,
         11 => .Help,
+        44 => .Dodge,
+        82 => .Up,
+        81 => .Down,
         68 => return .FullScreen,
         _ => return .None,
     }

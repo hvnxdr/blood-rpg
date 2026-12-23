@@ -122,6 +122,8 @@ pub fn Mixer.cue(mut m: Mixer, c: rpg.sim.Cue) {
         .Equip => m.play(EQUIP, 0.5),
         .Refuse => m.play(REFUSE, 0.4),
         .Step => m.play(STEP, 0.3),
+        .Dodge => m.play(SWING, 0.8),
+        .Evade => m.play(PICK, 0.3),
         .Wake => m.play(if c.n == 1 { DOOM } else { GROWL }, 0.5),
     }
 }

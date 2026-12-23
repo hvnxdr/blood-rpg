@@ -17,10 +17,13 @@ blood build -o build/blood-rpg
 | Input | Action |
 |---|---|
 | Left click | Move, attack, pick up (hold to repeat) |
+| Shift + left click | Attack without moving |
+| Space | Dodge towards the mouse; nothing can hurt you during it |
 | Right click | Blood Bolt; in the bag, drop an item |
 | Q / W | Life / mana potion |
 | I / C / Tab | Inventory / character / map |
-| P / F11 / H / Esc | Pause / full screen / help / close, then quit |
+| Esc / P | Pause menu: resume, new crypt or quit |
+| F11 / H | Full screen / help |
 
 ## Develop
 

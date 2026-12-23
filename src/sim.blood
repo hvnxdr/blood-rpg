@@ -7,6 +7,10 @@ pub const BAG: u64 = 24
 pub const BOLT_COST: f32 = 6.0
 const HERO_R: f32 = 0.24
 const REACH: f32 = 1.25
+/// A dodge covers about two and a half tiles, and nothing can hurt the hero during it.
+pub const DODGE_TIME: f32 = 0.26
+pub const DODGE_WAIT: f32 = 0.9
+const DODGE_SPEED: f32 = 9.5
 
 @derive(Copy, Eq)
 pub enum Kind { Ghoul, Skeleton, Archer, Brute }
@@ -107,7 +111,7 @@ pub struct Bolt {
 pub enum Goal { None, Move, Attack { id: u64 }, Loot { id: u64 }, Leave }
 
 @derive(Copy, Eq)
-pub enum Act { Ready, Swing, Cast }
+pub enum Act { Ready, Swing, Cast, Dodge }
 
 pub struct Hero {
     pub x: f32
@@ -122,7 +126,10 @@ pub struct Hero {
     pub act_t: f32 = 0.0
     pub act_len: f32 = 0.5
     pub act_done: bool = false
+    /// The monster being swung at, or 0 for a swing at whatever is in front.
     pub act_id: u64 = 0
+    /// Seconds until the next dodge.
+    pub dodge_wait: f32 = 0.0
     pub aim_x: f32 = 0.0
     pub aim_y: f32 = 0.0
     pub life: f32 = 1.0
@@ -207,6 +214,9 @@ pub enum Command {
     Leave
     Stop
     Cast { x: f32, y: f32 }
+    /// Swing towards a point without taking a step.
+    Swing { x: f32, y: f32 }
+    Dodge { x: f32, y: f32 }
     DrinkLife
     DrinkMana
     Equip { at: u64 }
@@ -219,7 +229,7 @@ pub enum Command {
 @derive(Copy, Eq)
 pub enum CueKind {
     Swing, Hit, Crit, Kill, WardenKill, Hurt, Cast, BoltHit, Shoot,
-    Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Wake, Died, Won,
+    Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Dodge, Evade, Wake, Died, Won,
 }
 
 @derive(Copy)
@@ -372,6 +382,24 @@ pub fn Game.command(mut g: Game, c: Command) {
             g.hero.aim_x = x
             g.hero.aim_y = y
             g.hero.face = std.f32.atan2(y - hy, x - hx)
+        },
+        .Swing { x, y } => {
+            if g.hero.act != .Ready { return }
+            g.hero.face = std.f32.atan2(y - hy, x - hx)
+            g.start_swing(0)
+        },
+        .Dodge { x, y } => {
+            if g.hero.dodge_wait > 0.0 || g.hero.act == .Dodge { return }
+            // A dodge breaks off a swing or a spell. A spell not yet thrown gives its mana back.
+            if g.hero.act == .Cast && !g.hero.act_done { g.hero.mana += BOLT_COST }
+            if dist(hx, hy, x, y) > 0.05 { g.hero.face = std.f32.atan2(y - hy, x - hx) }
+            g.hero.goal = .None
+            g.hero.act = .Dodge
+            g.hero.act_t = 0.0
+            g.hero.act_len = DODGE_TIME
+            g.hero.act_done = true
+            g.hero.dodge_wait = DODGE_WAIT
+            g.cue(.Dodge, hx, hy, 0)
         },
         .DrinkLife => {
             if g.hero.life_potions > 0 && g.hero.life < g.hero.stats().life {
@@ -581,10 +609,22 @@ priv fn Game.walk_hero(mut g: Game, want_x: f32, want_y: f32) {
     if went < step * 0.05 { g.hero.goal = .None }
 }
 
+priv fn Game.start_swing(mut g: Game, id: u64) {
+    g.hero.act = .Swing
+    g.hero.act_t = 0.0
+    g.hero.act_len = g.hero.stats().swing
+    g.hero.act_done = false
+    g.hero.act_id = id
+    // One click is one swing; holding the button repeats it.
+    g.hero.goal = .None
+    g.cue(.Swing, g.hero.x, g.hero.y, 0)
+}
+
 priv fn Game.tick_hero(mut g: Game) {
     let s = g.hero.stats()
     g.hero.moving = false
     g.hero.flash = std.f32.max(0.0, g.hero.flash - DT)
+    g.hero.dodge_wait = std.f32.max(0.0, g.hero.dodge_wait - DT)
     g.hero.mana = std.f32.min(s.mana, g.hero.mana + (0.8 + s.energy.to_f32() * 0.04) * DT)
     if g.hero.heal > 0.0 {
         let sip = std.f32.min(g.hero.heal, s.life * 0.6 * DT)
@@ -593,6 +633,9 @@ priv fn Game.tick_hero(mut g: Game) {
     }
     if g.hero.act != .Ready {
         g.hero.act_t += DT
+        if g.hero.act == .Dodge {
+            let _ = g.slide_hero(g.hero.face.cos() * DODGE_SPEED * DT, g.hero.face.sin() * DODGE_SPEED * DT)
+        }
         if !g.hero.act_done && g.hero.act_t >= g.hero.act_len * 0.5 {
             g.hero.act_done = true
             if g.hero.act == .Swing { g.land_swing(s) } else { g.launch_bolt(s) }
@@ -617,14 +660,7 @@ priv fn Game.tick_hero(mut g: Game) {
             let near = dist(g.hero.x, g.hero.y, m.x, m.y) <= reach
             if near && g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) {
                 g.hero.face = std.f32.atan2(m.y - g.hero.y, m.x - g.hero.x)
-                g.hero.act = .Swing
-                g.hero.act_t = 0.0
-                g.hero.act_len = s.swing
-                g.hero.act_done = false
-                g.hero.act_id = id
-                // One click is one swing; holding the button repeats it.
-                g.hero.goal = .None
-                g.cue(.Swing, g.hero.x, g.hero.y, 0)
+                g.start_swing(id)
             } else {
                 g.walk_hero(m.x, m.y)
             }
@@ -660,7 +696,8 @@ priv fn Game.tick_hero(mut g: Game) {
 }
 
 priv fn Game.land_swing(mut g: Game, s: Stats) {
-    let .Some(i) = g.find(g.hero.act_id) else { return }
+    let found = if g.hero.act_id == 0 { g.in_front() } else { g.find(g.hero.act_id) }
+    let .Some(i) = found else { return }
     let m = g.mons[i]
     if dist(g.hero.x, g.hero.y, m.x, m.y) > REACH + 0.5 + (m.size() - 1.0) * 0.3 { return }
     let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max)
@@ -668,6 +705,26 @@ priv fn Game.land_swing(mut g: Game, s: Stats) {
     if crit { dmg *= 2 }
     if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
     g.wound(i, dmg, crit, g.hero.x, g.hero.y)
+}
+
+/// The nearest monster within reach in the direction the hero faces.
+priv fn Game.in_front(g: Game) -> Option<u64> {
+    let best: f32 = 1000.0
+    let found: Option<u64> = .None
+    let fx = g.hero.face.cos()
+    let fy = g.hero.face.sin()
+    for i in 0..g.mons.len() {
+        let m = g.mons[i]
+        if !m.alive() { continue }
+        let d = dist(g.hero.x, g.hero.y, m.x, m.y)
+        if d >= best || d > REACH + 0.15 + (m.size() - 1.0) * 0.3 { continue }
+        // Within 60 degrees either side.
+        let ahead = (m.x - g.hero.x) * fx + (m.y - g.hero.y) * fy
+        if ahead < d * 0.5 || !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) { continue }
+        best = d
+        found = .Some(i)
+    }
+    found
 }
 
 priv fn Game.launch_bolt(mut g: Game, s: Stats) {
@@ -788,6 +845,10 @@ priv fn Game.tick_drops(mut g: Game) {
 
 /// Take damage from a monster, less what armor stops.
 priv fn Game.hurt(mut g: Game, raw: f32) {
+    if g.hero.act == .Dodge {
+        g.cue(.Evade, g.hero.x, g.hero.y, 0)
+        return
+    }
     let s = g.hero.stats()
     let dmg = std.f32.max(1.0, raw * 45.0 / (45.0 + s.armor.to_f32()))
     g.hero.life -= dmg
@@ -922,7 +983,7 @@ priv fn Game.tick_bolts(mut g: Game) {
                 g.wound(k, b.dmg, false, b.x - b.vx * DT, b.y - b.vy * DT)
                 break
             }
-        } else if dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {
+        } else if g.hero.act != .Dodge && dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {
             gone = true
             g.hurt(b.dmg.to_f32())
             if g.phase != .Playing { return }

@@ -3,7 +3,7 @@ namespace rpg
 const USAGE: str = "usage: blood-rpg [--seed N] [--demo] [--mute]
        blood-rpg --simulate N       let the bot play N floors and print the results
        blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
-                                    (--bag and --sheet open the panels)
+                                    (--bag, --sheet and --menu open those)
 "
 
 struct Options {
@@ -14,6 +14,7 @@ struct Options {
     shot: str = ""
     secs: u64 = 0
     bag: bool = false
+    menu: bool = false
     sheet: bool = false
 }
 
@@ -34,6 +35,8 @@ priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
             o.demo = true
         } else if a == "--mute" {
             o.mute = true
+        } else if a == "--menu" {
+            o.menu = true
         } else if a == "--bag" {
             o.bag = true
         } else if a == "--sheet" {
@@ -83,6 +86,7 @@ priv fn shot(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     for _ in 0..std.num.max(o.secs * 60, 30) { app.tick() }
     app.bag_open = o.bag
     app.sheet_open = o.sheet
+    if o.menu { app.pause() }
     if o.bag { app.input(rpg.app.Input.Mouse { x: 470.0, y: 150.0 }) }
     let canvas = rpg.gfx.Canvas.new()
     app.draw(mut canvas)

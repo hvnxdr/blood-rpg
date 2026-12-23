@@ -2,7 +2,7 @@
 namespace rpg.app
 
 @derive(Copy, Eq)
-pub enum Key { Bag, Sheet, Map, Life, Mana, Enter, Escape, Pause, Help }
+pub enum Key { Bag, Sheet, Map, Life, Mana, Dodge, Enter, Escape, Pause, Help, Up, Down }
 
 @derive(Copy)
 pub enum Input {
@@ -12,6 +12,7 @@ pub enum Input {
     RightDown
     RightUp
     Press { key: Key }
+    Shift { down: bool }
     /// The window lost focus: let go of everything.
     Release
 }
@@ -22,7 +23,7 @@ pub enum Spot { None, Panel, Bag { at: u64 }, Worn { slot: u64 }, Plus { stat: u
 
 /// What the left button is holding on to.
 @derive(Copy, Eq)
-enum Held { None, Ground, Monster { id: u64 }, Used }
+enum Held { None, Ground, Monster { id: u64 }, Stand, Used }
 
 pub struct App {
     pub game: rpg.sim.Game
@@ -41,6 +42,9 @@ pub struct App {
     mouse_y: f32 = 120.0
     held: Held = .None
     right: bool = false
+    shift: bool = false
+    /// Which line of the pause menu is chosen.
+    pick: u64 = 0
     cam: rpg.scene.Camera
     time: f32 = 0.0
     ticks: u64 = 0
@@ -64,14 +68,87 @@ priv fn App.restart(mut a: App) {
     a.cam = rpg.scene.Camera.follow(a.game.hero.x, a.game.hero.y, a.game.hero.x, a.game.hero.y)
     a.held = .None
     a.end_t = 0.0
+    a.paused = false
+}
+
+pub fn App.pause(mut a: App) {
+    a.paused = true
+    a.pick = 0
+    a.held = .None
+    a.right = false
+}
+
+// ---- Pause menu ----
+
+const MENU: [str; 3] = ["Resume", "New crypt", "Quit game"]
+const MENU_X: i64 = 250
+const MENU_Y: i64 = 146
+const MENU_W: i64 = 140
+const MENU_STEP: i64 = 24
+
+/// The menu line under the mouse.
+priv fn App.menu_at(a: App) -> Option<u64> {
+    for i in 0..MENU.len() {
+        let y = MENU_Y + i.to_i64() * MENU_STEP
+        if in_box(a.mouse_x.to_i64(), a.mouse_y.to_i64(), MENU_X, y, MENU_W, 20) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn App.choose(mut a: App, line: u64) {
+    match line {
+        0 => a.paused = false,
+        1 => a.restart(),
+        _ => a.quit = true,
+    }
+}
+
+/// While paused, only the menu listens.
+priv fn App.menu_input(mut a: App, i: Input) {
+    match i {
+        .LeftDown => if a.menu_at() is .Some(line) { a.choose(line) } else {},
+        .Press(key) => match key {
+            .Escape | .Pause => a.paused = false,
+            .Enter => a.choose(a.pick),
+            .Up => a.pick = (a.pick + MENU.len() - 1) % MENU.len(),
+            .Down => a.pick = (a.pick + 1) % MENU.len(),
+            _ => {},
+        },
+        _ => {},
+    }
+}
+
+priv fn App.draw_menu(a: App, mut c: rpg.gfx.Canvas) {
+    c.shade(0, 0, rpg.gfx.W, rpg.gfx.H, 0, 140u32)
+    window(mut c, 230, 100, 180, 126)
+    c.text_mid(320, 114, "Paused", 0xffe0a0, 2)
+    for i in 0..MENU.len() {
+        let y = MENU_Y + i.to_i64() * MENU_STEP
+        let on = a.pick == i
+        c.rect(MENU_X, y, MENU_W, 20, if on { 0x5a4020 } else { 0x241c16 })
+        c.frame(MENU_X, y, MENU_W, 20, if on { 0xb08c50 } else { 0x4a3a28 })
+        c.text_mid(320, y + 6, MENU[i], if on { 0xffe8a0 } else { 0xb8a888 }, 1)
+    }
 }
 
 pub fn App.input(mut a: App, i: Input) {
+    // The mouse and Shift are followed even while paused, so they are right on resuming.
+    if i is .Mouse { x, y } {
+        a.mouse_x = x
+        a.mouse_y = y
+        if a.menu_at() is .Some(line) { a.pick = line }
+        return
+    }
+    if i is .Shift(down) {
+        a.shift = down
+        return
+    }
+    if a.paused {
+        a.menu_input(i)
+        return
+    }
     match i {
-        .Mouse { x, y } => {
-            a.mouse_x = x
-            a.mouse_y = y
-        },
+        .Mouse { .. } | .Shift(_) => {},
         .LeftDown => a.click(),
         .LeftUp => a.held = .None,
         .RightDown => {
@@ -85,14 +162,21 @@ pub fn App.input(mut a: App, i: Input) {
         .Release => {
             a.held = .None
             a.right = false
+            a.shift = false
+            if a.game.phase == .Playing && !a.bot { a.pause() }
         },
         .Press(key) => match key {
             .Bag => a.bag_open = !a.bag_open,
             .Sheet => a.sheet_open = !a.sheet_open,
             .Map => a.map_open = !a.map_open,
-            .Life => if !a.paused { a.game.command(.DrinkLife) } else {},
-            .Mana => if !a.paused { a.game.command(.DrinkMana) } else {},
-            .Pause => a.paused = !a.paused,
+            .Life => a.game.command(.DrinkLife),
+            .Mana => a.game.command(.DrinkMana),
+            .Dodge => {
+                let w = a.cam.world(a.mouse_x, a.mouse_y)
+                a.game.command(.Dodge { x: w.0, y: w.1 })
+            },
+            .Pause => a.pause(),
+            .Up | .Down => {},
             .Help => a.help = !a.help,
             .Enter => if a.game.phase != .Playing && a.end_t > 0.8 { a.restart() } else {},
             .Escape => {
@@ -102,7 +186,7 @@ pub fn App.input(mut a: App, i: Input) {
                 } else if a.help {
                     a.help = false
                 } else {
-                    a.quit = true
+                    a.pause()
                 }
             },
         },
@@ -112,7 +196,6 @@ pub fn App.input(mut a: App, i: Input) {
 priv fn App.click(mut a: App) {
     a.held = .Used
     a.help = false
-    if a.paused { return }
     match a.spot() {
         .Bag(at) => {
             a.game.command(.Equip(at))
@@ -129,6 +212,11 @@ priv fn App.click(mut a: App) {
         .Panel => return,
         .None => {},
     }
+    if a.shift {
+        a.held = .Stand
+        a.stand_and_swing()
+        return
+    }
     a.find_hover()
     if a.hover_mon != 0 {
         a.held = Held.Monster(a.hover_mon)
@@ -144,10 +232,21 @@ priv fn App.click(mut a: App) {
     }
 }
 
+priv fn App.stand_and_swing(mut a: App) {
+    let w = a.cam.world(a.mouse_x, a.mouse_y)
+    a.game.command(.Swing { x: w.0, y: w.1 })
+}
+
 /// Repeat held buttons: keep walking, keep hitting, keep casting.
 priv fn App.hold(mut a: App) {
     let w = a.cam.world(a.mouse_x, a.mouse_y)
+    // Pressing Shift in the middle of a walk or a chase stops the hero there.
+    if a.shift && (a.held is .Ground | .Monster(_)) {
+        a.held = .Stand
+        a.game.command(.Stop)
+    }
     match a.held {
+        .Stand => a.stand_and_swing(),
         .Ground => if a.ticks % 5 == 0 { a.game.command(.MoveTo { x: w.0, y: w.1 }) } else {},
         .Monster(id) => {
             if a.game.find(id).is_none() {
@@ -338,6 +437,13 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
     globe(mut c, 603, 322, 30, h.mana / s.mana, 0x2848e0, a.time + 2.0)
     c.text_mid(36, 319, "${h.life.to_i64()}/${s.life.to_i64()}", 0xffffff, 1)
     c.text_mid(603, 319, "${h.mana.to_i64()}/${s.mana.to_i64()}", 0xffffff, 1)
+
+    // How long until the hero can dodge again.
+    if h.dodge_wait > 0.0 && a.game.phase == .Playing {
+        let p = a.cam.at(h.x, h.y, 0.0)
+        c.rect(p.0 - 12, p.1 + 9, 24, 3, 0x0c0a08)
+        c.rect(p.0 - 11, p.1 + 10, (22.0 * (1.0 - h.dodge_wait / rpg.sim.DODGE_WAIT)).to_i64(), 1, 0xa0d8ff)
+    }
 
     // Belt.
     rpg.scene.potion(mut c, 204, 350, 0xd02020)
@@ -569,19 +675,19 @@ priv fn App.end_screen(a: App, mut c: rpg.gfx.Canvas) {
 }
 
 priv fn help_box(mut c: rpg.gfx.Canvas) {
-    window(mut c, 200, 84, 240, 158)
-    c.text_mid(320, 94, "Blood RPG", 0xe04030, 2)
-    let left: [str; 8] = ["Left click", "Right click", "Q / W", "I", "C", "Tab", "P / F11", "Esc"]
-    let right: [str; 8] = [
-        "Move, attack, pick up", "Blood Bolt (uses mana)", "Life / mana potion", "Inventory",
-        "Character and points", "Map", "Pause / full screen", "Close, then quit",
+    window(mut c, 200, 74, 240, 184)
+    c.text_mid(320, 84, "Blood RPG", 0xe04030, 2)
+    let left: [str; 10] = ["Left click", "Shift + click", "Right click", "Space", "Q / W", "I / C", "Tab", "Esc / P", "F11", "H"]
+    let right: [str; 10] = [
+        "Move, attack, pick up", "Attack without moving", "Blood Bolt (uses mana)", "Dodge towards the mouse",
+        "Life / mana potion", "Inventory / character", "Map", "Pause: resume or quit", "Full screen", "This help",
     ]
-    for i in 0..8u64 {
-        let y = 118 + i.to_i64() * 12
+    for i in 0..10u64 {
+        let y = 108 + i.to_i64() * 12
         let _ = c.text(214, y, left[i], 0xe8c878, 1)
         let _ = c.text(292, y, right[i], 0xd8d0c0, 1)
     }
-    c.text_mid(320, 222, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
+    c.text_mid(320, 238, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
 }
 
 /// The camera to draw with, screen shake included.
@@ -603,5 +709,5 @@ pub fn App.draw(mut a: App, mut c: rpg.gfx.Canvas) {
     if a.sheet_open { a.sheet_panel(mut c) }
     a.tooltip(mut c)
     if a.game.phase != .Playing { a.end_screen(mut c) } else if a.help { help_box(mut c) }
-    if a.paused { c.text_mid(320, 150, "Paused", 0xffe0a0, 4) }
+    if a.paused { a.draw_menu(mut c) }
 }

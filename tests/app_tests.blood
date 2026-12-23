@@ -135,3 +135,81 @@ test "the hero does not tremble in the view during a steady walk" {
         assert now.0 == start.0 && now.1 == start.1
     }
 }
+
+fn press(mut a: rpg.app.App, k: rpg.app.Key) { a.input(rpg.app.Input.Press(k)) }
+
+test "escape pauses, freezes the game, and never quits by itself" {
+    let a = rpg.app.App.new(3)
+    a.help = false
+    press(mut a, .Escape)
+    assert a.paused && !a.quit
+    let t = a.game.time
+    let potions = a.game.hero.life_potions
+    a.game.hero.life = 10.0
+    for _ in 0..60 { a.tick() }
+    press(mut a, .Life)
+    press(mut a, .Dodge)
+    a.input(.RightDown)
+    assert a.game.time == t && a.game.hero.life_potions == potions && a.game.hero.act == .Ready
+    press(mut a, .Escape)
+    assert !a.paused && !a.quit
+    a.tick()
+    assert a.game.time > t
+}
+
+test "the pause menu resumes, restarts and quits" {
+    let a = rpg.app.App.new(3)
+    let seed = a.seed
+    a.pause()
+    mouse(mut a, 320, 156)
+    a.input(.LeftDown)
+    assert !a.paused && a.seed == seed
+    a.pause()
+    press(mut a, .Down)
+    press(mut a, .Enter)
+    assert !a.paused && a.seed != seed
+    a.pause()
+    mouse(mut a, 320, 204)
+    a.input(.LeftDown)
+    assert a.quit
+}
+
+test "losing the window pauses and lets go of the buttons" {
+    let a = rpg.app.App.new(3)
+    a.input(.LeftDown)
+    a.input(rpg.app.Input.Shift(true))
+    a.input(.Release)
+    assert a.paused
+    a.paused = false
+    let x = a.game.hero.x
+    a.game.command(.Stop)
+    for _ in 0..30 { a.tick() }
+    assert a.game.hero.x == x && a.game.hero.act == .Ready
+}
+
+test "shift-click swings on the spot and hits what is in front" {
+    let a = rpg.app.App.new(3)
+    let x = a.game.hero.x
+    let y = a.game.hero.y
+    a.game.mons.clear()
+    a.game.mons.push(rpg.sim.Monster { id: 901, kind: .Brute, x: x + 0.9, y, life: 500.0, max_life: 500.0, power: 0.01 })
+    a.game.mons.push(rpg.sim.Monster { id: 902, kind: .Brute, x: x - 0.9, y, life: 500.0, max_life: 500.0, power: 0.01 })
+    // East in the world is down and to the right on screen.
+    mouse(mut a, 320 + 60, 172 + 30)
+    a.input(rpg.app.Input.Shift(true))
+    a.input(.LeftDown)
+    for _ in 0..90 { a.tick() }
+    assert a.game.hero.x == x && a.game.hero.y == y
+    assert a.game.mons[0].life < 500.0 && a.game.mons[1].life == 500.0
+}
+
+test "shift and space are decoded" {
+    let k = event(0x300)
+    u32_into(mut k, 24, 225)
+    assert rpg.sdl.decode(k) is .Game(rpg.app.Input.Shift(true))
+    u32_into(mut k, 0, 0x301)
+    assert rpg.sdl.decode(k) is .Game(rpg.app.Input.Shift(false))
+    let s = event(0x300)
+    u32_into(mut s, 24, 44)
+    assert rpg.sdl.decode(s) is .Game(rpg.app.Input.Press(.Dodge))
+}

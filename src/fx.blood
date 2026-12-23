@@ -93,6 +93,16 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
             f.burst(x, y, 60, 3.0, 0xffd860, true)
             f.say("Level ${c.n}! You have points to spend")
         },
+        .Dodge => {
+            for _ in 0..12 {
+                f.parts.push(Particle {
+                    x, y, z: 0.05,
+                    vx: f.rng.range_f32(-1.2, 1.2), vy: f.rng.range_f32(-1.2, 1.2), vz: f.rng.range_f32(0.4, 1.6),
+                    ttl: 0.4, color: 0x9a8c78, glow: false,
+                })
+            }
+        },
+        .Evade => f.float(x, y, "Dodged", 0xa0d8ff, false),
         .Gold => f.float(x, y, "+${c.n} gold", 0xffd860, false),
         .Wake => if c.n == 1 { f.say("The Crypt Warden wakes") } else {},
         .Refuse => match c.n {
