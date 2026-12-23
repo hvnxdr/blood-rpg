@@ -90,6 +90,39 @@ pub fn Canvas.ellipse(mut c: Canvas, cx: i64, cy: i64, rx: i64, ry: i64, color: 
     }
 }
 
+/// The outline of a flat ellipse, two pixels wide.
+pub fn Canvas.ring(mut c: Canvas, cx: i64, cy: i64, rx: i64, ry: i64, color: u32, k: u32) {
+    for y in -ry..ry + 1 {
+        for x in -rx..rx + 1 {
+            let u = x.to_f32() / rx.to_f32()
+            let v = y.to_f32() / ry.to_f32()
+            let d = u * u + v * v
+            if d <= 1.0 && d > 1.0 - 4.5 / ry.to_f32() * 0.7 { c.blend(cx + x, cy + y, color, k) }
+        }
+    }
+}
+
+/// Which side of the line from `a` to `b` a point is on.
+priv fn side(a: (f32, f32), b: (f32, f32), x: f32, y: f32) -> f32 { (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0) }
+
+/// Blend a filled triangle, whichever way round its corners go.
+pub fn Canvas.tri(mut c: Canvas, p: (f32, f32), q: (f32, f32), r: (f32, f32), color: u32, k: u32) {
+    let area = side(p, q, r.0, r.1)
+    if area.abs() < 0.01 { return }
+    let sign: f32 = if area > 0.0 { 1.0 } else { -1.0 }
+    let x0 = std.f32.min(p.0, std.f32.min(q.0, r.0)).floor().to_i64()
+    let x1 = std.f32.max(p.0, std.f32.max(q.0, r.0)).to_i64() + 1
+    let y0 = std.f32.min(p.1, std.f32.min(q.1, r.1)).floor().to_i64()
+    let y1 = std.f32.max(p.1, std.f32.max(q.1, r.1)).to_i64() + 1
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let fx = x.to_f32() + 0.5
+            let fy = y.to_f32() + 0.5
+            if side(p, q, fx, fy) * sign >= 0.0 && side(q, r, fx, fy) * sign > 0.0 && side(r, p, fx, fy) * sign > 0.0 { c.blend(x, y, color, k) }
+        }
+    }
+}
+
 /// Draw an image with every pixel dimmed to `k / 256`.
 pub fn Canvas.blit(mut c: Canvas, im: Image, x: i64, y: i64, k: u32) {
     let x0 = std.num.max(0i64, 0 - x)

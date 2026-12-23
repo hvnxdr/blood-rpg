@@ -172,3 +172,105 @@ test "dodging out of a spell gives the mana back" {
     for _ in 0..30 { g.tick() }
     assert g.hero.mana == full && g.bolts.is_empty()
 }
+
+/// A quiet floor with one monster `gap` tiles east of the hero, which is busy winding up.
+fn duel(kind: rpg.sim.Kind, gap: f32) -> rpg.sim.Game {
+    let g = rpg.sim.Game.new(3)
+    g.mons.clear()
+    g.mons.push(rpg.sim.Monster { id: 700, kind, x: g.hero.x + gap, y: g.hero.y, face: 3.1416, life: 5000.0, max_life: 5000.0, power: 1.0, mood: .Windup })
+    g
+}
+
+fn wait(mut g: rpg.sim.Game, ticks: u64) {
+    for _ in 0..ticks { g.tick() }
+}
+
+test "a slam hurts whoever stays and misses whoever dodges" {
+    let stay = duel(.Brute, 1.0)
+    wait(mut stay, 60)
+    assert stay.hero.life < stay.hero.stats().life
+    let go = duel(.Brute, 1.0)
+    wait(mut go, 24)
+    go.command(.Dodge { x: go.hero.x - 5.0, y: go.hero.y })
+    wait(mut go, 34)
+    assert go.hero.life == go.hero.stats().life
+}
+
+test "a hit interrupts a skeleton but not a brute" {
+    let s = duel(.Skeleton, 0.9)
+    s.command(.Swing { x: s.hero.x + 1.0, y: s.hero.y })
+    wait(mut s, 17)
+    assert s.mons[0].mood == .Stagger
+    let b = duel(.Brute, 0.9)
+    b.command(.Swing { x: b.hero.x + 1.0, y: b.hero.y })
+    wait(mut b, 17)
+    assert b.mons[0].life < 5000.0 && b.mons[0].mood == .Windup
+}
+
+test "enough hits stun a brute, and a stunned brute stops fighting" {
+    let g = duel(.Brute, 0.9)
+    g.hero.vitality = 5000
+    g.hero.life = 10000.0
+    let stunned = false
+    for _ in 0..240 {
+        if g.hero.act == .Ready { g.command(.Attack(700)) }
+        g.tick()
+        if g.mons[0].stunned() {
+            stunned = true
+            break
+        }
+    }
+    assert stunned
+    let life = g.hero.life
+    wait(mut g, 90)
+    assert g.hero.life >= life
+}
+
+test "the third blow hits everyone in front and nobody behind" {
+    let g = duel(.Brute, 0.9)
+    let x = g.hero.x
+    let y = g.hero.y
+    g.mons[0].power = 0.01
+    for q in [(0.8f32, 0.7f32), (0.8f32, -0.7f32), (-0.9f32, 0.0f32)] {
+        g.mons.push(rpg.sim.Monster { id: 800, kind: .Brute, x: x + q.0, y: y + q.1, life: 5000.0, max_life: 5000.0, power: 0.01 })
+    }
+    for i in 0..3u64 {
+        assert g.hero.combo == i
+        g.command(.Swing { x: x + 1.0, y })
+        assert g.hero.blow == i
+        while g.hero.act != .Ready { g.tick() }
+    }
+    assert g.mons[0].life < 5000.0 && g.mons[1].life < 5000.0 && g.mons[2].life < 5000.0
+    assert g.mons[3].life == 5000.0
+}
+
+test "a pause or a dodge gives up the combo" {
+    let g = rpg.sim.Game.new(3)
+    g.mons.clear()
+    g.command(.Swing { x: g.hero.x + 1.0, y: g.hero.y })
+    assert g.hero.combo == 1
+    wait(mut g, 100)
+    assert g.hero.combo == 0
+    g.command(.Swing { x: g.hero.x + 1.0, y: g.hero.y })
+    g.command(.Dodge { x: g.hero.x + 1.0, y: g.hero.y })
+    assert g.hero.combo == 0
+}
+
+test "a skeleton braces after a stagger, and only a finisher gets through" {
+    let g = duel(.Skeleton, 0.9)
+    let x = g.hero.x
+    let y = g.hero.y
+    // Ends the moment the numbered blow has landed.
+    for blow in 0..3u64 {
+        g.command(.Swing { x: x + 1.0, y })
+        g.mons[0].x = x + 0.9
+        g.mons[0].y = y
+        while !g.hero.act_done {
+            g.tick()
+            g.mons[0].x = x + 0.9
+            g.mons[0].y = y
+        }
+        assert (g.mons[0].mood == .Stagger && g.mons[0].t < 0.05) == (blow != 1)
+        while g.hero.act != .Ready { g.tick() }
+    }
+}

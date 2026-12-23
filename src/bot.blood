@@ -10,6 +10,7 @@ pub fn play(mut g: rpg.sim.Game) {
     }
     if wear_best(mut g) { return }
     if g.hero.life < s.life * 0.5 && g.hero.heal <= 0.0 && g.hero.life_potions > 0 { g.command(.DrinkLife) }
+    if escape_slam(mut g) { return }
     if g.hero.act != .Ready { return }
 
     // The nearest monster that has noticed us, else loot, else the nearest monster anywhere.
@@ -55,6 +56,34 @@ pub fn play(mut g: rpg.sim.Game) {
         return
     }
     if any is .Some(m) { g.command(.Attack(m.id)) } else { g.command(.Leave) }
+}
+
+/// Get out of a marked patch of floor. Waits a moment first, as a person would.
+priv fn escape_slam(mut g: rpg.sim.Game) -> bool {
+    let danger: Option<(f32, f32, f32)> = .None
+    for m in g.mons {
+        if !m.heavy() || m.mood != .Windup || m.t < 0.3 { continue }
+        let s = m.slam()
+        if rpg.sim.dist(s.0, s.1, g.hero.x, g.hero.y) < s.2 + 0.2 { danger = .Some(s) }
+    }
+    let .Some(s) = danger else { return false }
+    // Of eight ways out, take the clear one that ends furthest from the middle.
+    let best: f32 = -1.0
+    let to_x = g.hero.x
+    let to_y = g.hero.y
+    for i in 0..8u64 {
+        let a = i.to_f32() * 0.7854
+        let x = g.hero.x + a.cos() * 2.2
+        let y = g.hero.y + a.sin() * 2.2
+        let d = rpg.sim.dist(s.0, s.1, x, y)
+        if d > best && g.level.clear_line(g.hero.x, g.hero.y, x, y, 0.26) {
+            best = d
+            to_x = x
+            to_y = y
+        }
+    }
+    if g.hero.dodge_wait <= 0.0 { g.command(.Dodge { x: to_x, y: to_y }) } else { g.command(.MoveTo { x: to_x, y: to_y }) }
+    true
 }
 
 /// Put on one better piece, or throw the rest away. True if something changed.

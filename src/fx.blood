@@ -14,7 +14,7 @@ pub struct Particle {
     pub glow: bool
 }
 
-pub struct Floater { pub x: f32, pub y: f32, pub t: f32, pub text: str, pub color: u32, pub big: bool }
+pub struct Floater { pub x: f32, pub y: f32, pub z: f32, pub t: f32, pub text: str, pub color: u32, pub big: bool }
 
 @derive(Copy)
 pub struct Stain { pub x: f32, pub y: f32, pub r: f32 }
@@ -24,6 +24,8 @@ pub struct Fx {
     pub floats: Vec<Floater> = []
     pub stains: Vec<Stain> = []
     pub shake: f32 = 0.0
+    /// Seconds to hold the game still after a heavy hit.
+    pub freeze: f32 = 0.0
     /// A line of text across the middle of the screen.
     pub notice: str = ""
     pub notice_t: f32 = 0.0
@@ -50,7 +52,7 @@ priv fn Fx.stain(mut f: Fx, x: f32, y: f32, r: f32) {
 }
 
 priv fn Fx.float(mut f: Fx, x: f32, y: f32, move text: str, color: u32, big: bool) {
-    f.floats.push(Floater { x, y, t: 0.0, text: move text, color, big })
+    f.floats.push(Floater { x, y, z: 1.25, t: 0.0, text: move text, color, big })
 }
 
 pub fn Fx.say(mut f: Fx, move text: str) {
@@ -70,6 +72,23 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
             f.burst(x, y, 16, 2.8, 0xc81c1c, false)
             f.float(x, y, "${c.n}!", 0xffd040, true)
             f.shake = std.f32.max(f.shake, 0.16)
+            f.freeze = std.f32.max(f.freeze, 0.05)
+        },
+        .Smash => {
+            f.burst(x, y, 14 + c.n * 6, 3.6, 0xd8c8a0, false)
+            f.shake = std.f32.max(f.shake, 0.22)
+            f.freeze = std.f32.max(f.freeze, 0.075)
+        },
+        .Stun => {
+            f.burst(x, y, 24, 3.0, 0xffe060, true)
+            // Above the damage numbers and the stars.
+            f.floats.push(Floater { x, y, z: 2.3, t: 0.0, text: "Stunned", color: 0xffe060, big: true })
+            f.shake = std.f32.max(f.shake, 0.25)
+            f.freeze = std.f32.max(f.freeze, 0.11)
+        },
+        .Slam => {
+            f.burst(x, y, if c.n == 1 { 50 } else { 28 }, 3.4, 0x9a8c78, false)
+            f.shake = std.f32.max(f.shake, if c.n == 1 { 0.45 } else { 0.28 })
         },
         .Kill => {
             f.burst(x, y, 20, 2.6, 0x981212, false)

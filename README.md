@@ -18,6 +18,7 @@ blood build -o build/blood-rpg
 |---|---|
 | Left click | Move, attack, pick up (hold to repeat) |
 | Shift + left click | Attack without moving |
+| Third swing in a row | A heavy blow that hits everyone in front |
 | Space | Dodge towards the mouse; nothing can hurt you during it |
 | Right click | Blood Bolt; in the bag, drop an item |
 | Q / W | Life / mana potion |
