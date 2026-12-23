@@ -1,14 +1,18 @@
 namespace rpg
 
-const USAGE: str = "usage: blood-rpg [--seed N] [--demo] [--mute]
+const USAGE: str = "usage: blood-rpg [--mute]           carry on with your saved hero, or start a new one
+       blood-rpg --seed N           play one crypt without loading or saving
+       blood-rpg --demo             watch the bot play, without loading or saving
        blood-rpg --guide [FILE]     open the guide in your browser, or save it to FILE
-       blood-rpg --simulate N       let the bot play N floors and print the results
+       blood-rpg --simulate N       let the bot play N heroes and print how far they got
        blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
                                     (--bag, --sheet and --menu open those)
 "
 
 struct Options {
     seed: u64
+    /// True when the seed was asked for.
+    chosen: bool = false
     demo: bool = false
     mute: bool = false
     guide: bool = false
@@ -53,6 +57,7 @@ priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
         } else if a == "--seed" {
             i += 1
             o.seed = number(args, i)?
+            o.chosen = true
         } else if a == "--simulate" {
             i += 1
             o.simulate = number(args, i)?
@@ -80,7 +85,7 @@ pub fn main() -> u8 {
         }
         if o.guide { return provide { rpg.sdl.Sdl } { guide(o.guide_to) } }
         if o.simulate > 0 {
-            let sent = try std.sys.Stdio.write_out(rpg.balance.report(o.simulate))
+            let sent = try std.sys.Stdio.write_out(rpg.balance.report(if o.chosen { o.seed } else { 0 }, o.simulate))
             return if sent.is_ok() { 0 } else { 1 }
         }
         if o.shot.len() > 0 { return shot(o) }
@@ -88,20 +93,23 @@ pub fn main() -> u8 {
     }
 }
 
+/// The game's own folder under a standard one: the place `name` says, or `usual` in the home folder.
+priv fn folder(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
+    if (try std.os.env(name)).ok() is .Some(set) && set.len() > 0 { return .Some("$set/blood-rpg") }
+    if (try std.os.env("HOME")).ok() is .Some(home) && home.len() > 0 { return .Some("$home/$usual/blood-rpg") }
+    .None
+}
+
 /// Write the guide. Without a file name it goes to the cache folder and opens in the browser.
 priv fn guide(to: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let path = to.clone()
     if to.len() == 0 {
-        let cache = (try std.os.env("XDG_CACHE_HOME")).ok() ?? ""
-        if cache.len() == 0 {
-            let .Some(home) = (try std.os.env("HOME")).ok() else {
-                std.sys.Stdio.eprintln("HOME is not set. Name a file instead: blood-rpg --guide guide.html")
-                return 1
-            }
-            cache = "$home/.cache"
+        let .Some(dir) = folder("XDG_CACHE_HOME", ".cache") else {
+            std.sys.Stdio.eprintln("HOME is not set. Name a file instead: blood-rpg --guide guide.html")
+            return 1
         }
-        let _ = try std.sys.Fs.make_dir_all("$cache/blood-rpg")
-        path = "$cache/blood-rpg/guide.html"
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        path = "$dir/guide.html"
     }
     let book = rpg.guide.build()
     for p in book.problems { std.sys.Stdio.eprintln("guide: $p") }
@@ -167,7 +175,38 @@ priv fn complain(what: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
     1
 }
 
-priv fn play(o: Options) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
+/// The saved hero, or a new one. The folder is where to save; without one, nothing is written.
+priv fn open_hero(o: Options) -> (rpg.app.App, Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let app = rpg.app.App.new(o.seed)
+    app.bot = o.demo
+    app.help = !o.demo
+    if o.demo || o.chosen { return (move app, .None) }
+    let .Some(dir) = folder("XDG_DATA_HOME", ".local/share") else {
+        std.sys.Stdio.eprintln("HOME is not set, so this hero will not be saved")
+        return (move app, .None)
+    }
+    app.unsaved = true
+    match rpg.save.load(dir) {
+        .Nothing => {},
+        .Hero(save) => {
+            app = rpg.app.App.load(save.clone())
+            app.help = false
+            app.saved = true
+            app.fx.say("Floor ${app.game.floor}")
+        },
+        .Broken => {
+            std.sys.Stdio.eprintln("the save in $dir is damaged. It was renamed to save.json.broken")
+            app.fx.say("Your save was damaged - new hero")
+        },
+        .Locked => {
+            std.sys.Stdio.eprintln("the save in $dir cannot be read, so this hero will not be saved")
+            return (move app, .None)
+        },
+    }
+    (move app, .Some(dir))
+}
+
+priv fn play(o: Options) -> u8 needs { rpg.sdl.Sdl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if !rpg.sdl.Sdl.init(rpg.sdl.INIT_VIDEO) { return complain("could not start SDL") }
     defer rpg.sdl.Sdl.quit()
     let .Some(window) = rpg.sdl.Sdl.create_window(c"Blood RPG", 1280i32, 720i32, rpg.sdl.RESIZABLE) else { return complain("could not open a window") }
@@ -190,9 +229,8 @@ priv fn play(o: Options) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
     }
     if speaker is .Some(out) { let _ = rpg.sdl.Sdl.resume_audio(out) }
 
-    let app = rpg.app.App.new(o.seed)
-    app.bot = o.demo
-    app.help = !o.demo
+    let opened = open_hero(o)
+    let (app, dir) = move opened
     let canvas = rpg.gfx.Canvas.new()
     let event: Vec<u8> = Vec.filled(128, 0u8)
     let samples: Vec<f32> = []
@@ -222,6 +260,14 @@ priv fn play(o: Options) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
             app.tick()
             owed -= step
             stepped = true
+        }
+        if app.unsaved {
+            app.unsaved = false
+            app.saved = if dir is .Some(d) { rpg.save.store(d, app.entry) } else { false }
+            if dir is .Some(d) && !app.saved {
+                std.sys.Stdio.eprintln("could not save to $d")
+                app.fx.say("Could not save your hero")
+            }
         }
         if speaker is .Some(out) {
             // Keep about 50 ms of sound waiting.

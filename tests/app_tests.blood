@@ -159,16 +159,22 @@ test "escape pauses, freezes the game, and never quits by itself" {
 
 test "the pause menu resumes, restarts and quits" {
     let a = rpg.app.App.new(3)
-    let seed = a.seed
+    let seed = a.entry.seed
     a.pause()
     mouse(mut a, 320, 156)
     a.input(.LeftDown)
-    assert !a.paused && a.seed == seed
+    assert !a.paused && a.entry.seed == seed
     a.pause()
     press(mut a, .Down)
     press(mut a, .Down)
     press(mut a, .Enter)
-    assert !a.paused && a.seed != seed
+    assert a.paused && a.entry.seed == seed
+    press(mut a, .Down)
+    press(mut a, .Up)
+    press(mut a, .Enter)
+    assert a.paused && a.entry.seed == seed
+    press(mut a, .Enter)
+    assert !a.paused && a.entry.seed != seed && a.unsaved
     a.pause()
     mouse(mut a, 320, 228)
     a.input(.LeftDown)
@@ -229,4 +235,25 @@ test "the controls guide can be opened again after closing it" {
     assert !a.help && a.paused
     press(mut a, .Escape)
     assert !a.paused
+}
+
+test "clearing a floor leads down, and dying there starts it again as it was entered" {
+    let a = rpg.app.App.new(3)
+    a.help = false
+    a.game.hero.gold = 50
+    a.game.phase = .Cleared
+    for _ in 0..120 { a.tick() }
+    assert a.game.floor == 2 && a.unsaved && a.entry.floor == 2 && a.end_t == 0.0
+    let first = a.game.mons[0]
+    a.unsaved = false
+    a.game.hero.gold = 900
+    a.game.hero.level = 30
+    a.game.mons.clear()
+    a.game.phase = .Dead
+    for _ in 0..120 { a.tick() }
+    assert a.game.phase == .Dead
+    press(mut a, .Enter)
+    assert a.game.phase == .Playing && a.game.floor == 2 && !a.unsaved
+    assert a.game.hero.gold == 50 && a.game.hero.level == 1
+    assert a.game.mons[0].x == first.x && a.game.mons[0].life == first.life
 }

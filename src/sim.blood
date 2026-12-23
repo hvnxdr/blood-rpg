@@ -37,11 +37,23 @@ pub const NOTICE: f32 = 7.5
 pub const ARMOR_HALF: f32 = 45.0
 pub const LIFE_POTION: f32 = 0.5
 pub const MANA_POTION: f32 = 0.6
+/// What a new hero carries. Every stair makes sure of at least this many again.
+pub const LIFE_POTIONS: i64 = 3
+pub const MANA_POTIONS: i64 = 2
+/// The most of each kind of potion a hero can carry.
+pub const POTIONS: i64 = 8
 pub const POINTS_PER_LEVEL: i64 = 5
 /// A monster's power multiplies its life, damage and experience. It grows from the start to the exit.
 pub const POWER_START: f32 = 0.6
 pub const POWER_GROWTH: f32 = 1.1
-/// How far along the crypt these first appear, where 0 is the start and 1 the exit.
+/// Floor number to this power multiplies the power of every monster on it.
+pub const FLOOR_POWER: f32 = 1.4
+/// Experience and loot also improve on each floor, but by a fixed step, so the way down gets steeper.
+pub const FLOOR_REWARD: f32 = 0.6
+/// Loot depths gained for each step of worth.
+pub const LOOT_STEP: f32 = 3.7
+/// How far along the first floor these first appear, where 0 is the start and 1 the exit.
+/// On later floors they can be anywhere.
 pub const ARCHER_DEPTH: f32 = 0.2
 pub const BRUTE_DEPTH: f32 = 0.45
 pub const WARDEN_LIFE: f32 = 4.0
@@ -79,6 +91,8 @@ pub struct Monster {
     pub life: f32
     pub max_life: f32
     pub power: f32
+    /// Like `power`, but for the experience and loot it gives.
+    pub worth: f32 = 1.0
     pub mood: Mood = .Idle
     /// Seconds spent in the current mood.
     pub t: f32 = 0.0
@@ -216,8 +230,8 @@ pub struct Hero {
     pub vitality: i64 = 10
     pub energy: i64 = 10
     pub gold: i64 = 0
-    pub life_potions: i64 = 3
-    pub mana_potions: i64 = 2
+    pub life_potions: i64 = LIFE_POTIONS
+    pub mana_potions: i64 = MANA_POTIONS
     pub heal: f32 = 0.0
     pub bag: Vec<rpg.items.Item> = []
     /// One entry per slot, in `rpg.items.slot_index` order.
@@ -312,16 +326,19 @@ pub enum Command {
 @derive(Copy, Eq)
 pub enum CueKind {
     Swing, Hit, Crit, Kill, WardenKill, Hurt, Cast, BoltHit, Shoot,
-    Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Dodge, Evade, Smash, Stun, Slam, Wake, Died, Won,
+    Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Dodge, Evade, Smash, Stun, Slam, Wake, Died, Cleared,
 }
 
 @derive(Copy)
 pub struct Cue { pub kind: CueKind, pub x: f32, pub y: f32, pub n: i64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Phase { Playing, Dead, Won }
+pub enum Phase { Playing, Dead, Cleared }
 
 pub struct Game {
+    /// The seed of the whole run, and how far down the hero is.
+    pub seed: u64
+    pub floor: i64
     pub level: rpg.map.Level
     pub hero: Hero
     pub mons: Vec<Monster> = []
@@ -347,26 +364,77 @@ pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-pub fn Game.new(seed: u64) -> Game {
-    let rng = std.rand.seeded(seed)
+/// A monster's power on a floor, where depth 0 is the start and 1 the exit.
+pub fn power_at(floor: i64, depth: f32) -> f32 {
+    (POWER_START + depth * POWER_GROWTH) * std.f32.pow(floor.to_f32(), FLOOR_POWER)
+}
+
+/// What a monster is worth in experience and loot at the same place.
+pub fn reward_at(floor: i64, depth: f32) -> f32 { POWER_START + depth * POWER_GROWTH + (floor - 1).to_f32() * FLOOR_REWARD }
+
+pub fn Game.new(seed: u64) -> Game { Game.load(rpg.save.fresh(seed)) }
+
+/// The hero as they will arrive on the next floor.
+pub fn Game.next_floor(g: Game) -> rpg.save.Save {
+    let h = g.hero
+    rpg.save.Save {
+        seed: g.seed,
+        floor: g.floor + 1,
+        kills: g.kills,
+        seconds: g.time.to_i64(),
+        level: h.level,
+        xp: h.xp,
+        points: h.points,
+        strength: h.strength,
+        dexterity: h.dexterity,
+        vitality: h.vitality,
+        energy: h.energy,
+        gold: h.gold,
+        life_potions: std.num.max(h.life_potions, LIFE_POTIONS),
+        mana_potions: std.num.max(h.mana_potions, MANA_POTIONS),
+        bag: h.bag.clone(),
+        worn: h.worn.clone(),
+    }
+}
+
+/// Start the floor a save describes, with full life and mana.
+pub fn Game.load(move s: rpg.save.Save) -> Game {
+    let mix = if s.floor == 1 { s.seed } else { std.rand.splitmix_mix(std.rand.splitmix_mix(s.seed) ^ s.floor.to_u64()) }
+    let rng = std.rand.seeded(mix)
     let level = rpg.map.generate(mut rng)
     let first = level.rooms[0]
-    let hero = Hero { x: first.cx().to_f32() + 0.5, y: first.cy().to_f32() + 0.5 }
-    hero.worn.push(.Some(rpg.items.starter_sword()))
-    for _ in 1..rpg.items.SLOTS { hero.worn.push(.None) }
-    let s = hero.stats()
-    hero.life = s.life
-    hero.mana = s.mana
-    let g = Game { level: move level, hero: move hero, rng, visible: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), false) }
+    let hero = Hero {
+        x: first.cx().to_f32() + 0.5,
+        y: first.cy().to_f32() + 0.5,
+        level: s.level,
+        xp: s.xp,
+        points: s.points,
+        strength: s.strength,
+        dexterity: s.dexterity,
+        vitality: s.vitality,
+        energy: s.energy,
+        gold: s.gold,
+        life_potions: s.life_potions,
+        mana_potions: s.mana_potions,
+        bag: s.bag.clone(),
+        worn: s.worn.clone(),
+    }
+    let full = hero.stats()
+    hero.life = full.life
+    hero.mana = full.mana
+    let g = Game {
+        seed: s.seed, floor: s.floor, kills: s.kills, time: s.seconds.to_f32(),
+        level: move level, hero: move hero, rng, visible: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), false),
+    }
     g.populate()
     g.sense()
     g
 }
 
-priv fn Game.spawn(mut g: Game, kind: Kind, x: f32, y: f32, power: f32, warden: bool) {
+priv fn Game.spawn(mut g: Game, kind: Kind, x: f32, y: f32, power: f32, worth: f32, warden: bool) {
     let b = breed(kind)
     let life = b.life * power * (if warden { WARDEN_LIFE } else { 1.0 })
-    g.mons.push(Monster { id: g.next_id, kind, warden, x, y, life, max_life: life, power, face: g.rng.range_f32(0.0, 6.28) })
+    g.mons.push(Monster { id: g.next_id, kind, warden, x, y, life, max_life: life, power, worth, face: g.rng.range_f32(0.0, 6.28) })
     g.next_id += 1
 }
 
@@ -379,20 +447,22 @@ priv fn Game.populate(mut g: Game) {
     for i in 1..g.level.rooms.len() {
         let q = g.level.rooms[i]
         let depth = field[rpg.map.idx(q.cx(), q.cy())].to_f32() / far
-        let power = POWER_START + depth * POWER_GROWTH
+        let power = power_at(g.floor, depth)
+        let worth = reward_at(g.floor, depth)
+        let below = g.floor > 1
         let last = q.cx() == g.level.exit_x && q.cy() == g.level.exit_y
-        if last { g.spawn(.Brute, q.cx().to_f32() + 0.5, q.cy().to_f32() - 0.5, power, true) }
+        if last { g.spawn(.Brute, q.cx().to_f32() + 0.5, q.cy().to_f32() - 0.5, power, worth, true) }
         let count = if last { 3 } else { rpg.map.roll(mut g.rng, 3, 5) + (depth * 2.5).to_i64() }
         let pack = g.rng.below(4)
         for _ in 0..count {
             let r = g.rng.below(100)
             let kind = if pack == 0 {
                 Kind.Ghoul
-            } else if depth > BRUTE_DEPTH && r < 14 {
+            } else if (below || depth > BRUTE_DEPTH) && r < 14 {
                 Kind.Brute
             } else if r < 40 {
                 Kind.Skeleton
-            } else if r < 62 && depth > ARCHER_DEPTH {
+            } else if r < 62 && (below || depth > ARCHER_DEPTH) {
                 Kind.Archer
             } else {
                 Kind.Ghoul
@@ -401,7 +471,7 @@ priv fn Game.populate(mut g: Game) {
                 let x = q.x.to_f32() + g.rng.range_f32(1.0, q.w.to_f32() - 1.0)
                 let y = q.y.to_f32() + g.rng.range_f32(1.0, q.h.to_f32() - 1.0)
                 if g.level.fits(x, y, 0.35) {
-                    g.spawn(kind, x, y, power, false)
+                    g.spawn(kind, x, y, power, worth, false)
                     break
                 }
             }
@@ -779,8 +849,8 @@ priv fn Game.tick_hero(mut g: Game) {
                 g.hero.goal = .None
                 g.cue(.Refuse, x, y, 1)
             } else {
-                g.phase = .Won
-                g.cue(.Won, x, y, 0)
+                g.phase = .Cleared
+                g.cue(.Cleared, x, y, 0)
             }
         },
     }
@@ -915,11 +985,11 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
     g.reward(m)
 }
 
-/// How good a monster's loot is: from 1 beside the start to 5 beside the exit.
-pub fn item_power(power: f32) -> i64 { std.num.clamp(((power - POWER_START) * 3.7).to_i64() + 1, 1, 5) }
+/// How good a monster's loot is: from 1 beside the first start to 5 beside the first exit, and up from there.
+pub fn item_power(worth: f32) -> i64 { std.num.max(((worth - POWER_START) * LOOT_STEP).to_i64() + 1, 1) }
 
 priv fn Game.reward(mut g: Game, m: Monster) {
-    let xp = (breed(m.kind).xp.to_f32() * m.power * (if m.warden { WARDEN_XP } else { 1.0 })).to_i64()
+    let xp = (breed(m.kind).xp.to_f32() * m.worth * (if m.warden { WARDEN_XP } else { 1.0 })).to_i64()
     g.hero.xp += xp
     while g.hero.xp >= xp_needed(g.hero.level) {
         g.hero.xp -= xp_needed(g.hero.level)
@@ -930,11 +1000,11 @@ priv fn Game.reward(mut g: Game, m: Monster) {
         g.hero.mana = s.mana
         g.cue(.LevelUp, g.hero.x, g.hero.y, g.hero.level)
     }
-    let power = item_power(m.power)
+    let power = item_power(m.worth)
     if m.warden {
-        let rare = rpg.items.forge(mut g.rng, 5, .Rare)
+        let rare = rpg.items.forge(mut g.rng, power, .Rare)
         g.drop(.Gear(move rare), m.x, m.y)
-        let second = rpg.items.forge(mut g.rng, 5, .Magic)
+        let second = rpg.items.forge(mut g.rng, power, .Magic)
         g.drop(.Gear(move second), m.x, m.y)
         g.drop(.Gold(rpg.map.roll(mut g.rng, 80, 160)), m.x, m.y)
         return
@@ -953,11 +1023,21 @@ priv fn Game.reward(mut g: Game, m: Monster) {
     }
 }
 
+/// True when the hero can carry this as well.
+pub fn Game.room_for(g: Game, loot: Loot) -> bool {
+    match loot {
+        .Gold(_) => true,
+        .LifePotion => g.hero.life_potions < POTIONS,
+        .ManaPotion => g.hero.mana_potions < POTIONS,
+        .Gear(_) => g.hero.bag.len() < BAG,
+    }
+}
+
 priv fn Game.take_drop(mut g: Game, i: u64) {
     let x = g.hero.x
     let y = g.hero.y
-    if g.drops[i].loot is .Gear(_) && g.hero.bag.len() >= BAG {
-        g.cue(.Refuse, x, y, 2)
+    if !g.room_for(g.drops[i].loot) {
+        g.cue(.Refuse, x, y, if g.drops[i].loot is .Gear(_) { 2 } else { 3 })
         return
     }
     let .Some(d) = (try g.drops.remove(i)).ok() else { return }
@@ -989,7 +1069,7 @@ priv fn Game.tick_drops(mut g: Game) {
         g.drops[i].t += DT
         let gear = g.drops[i].loot is .Gear(_)
         let near = dist(g.hero.x, g.hero.y, g.drops[i].x, g.drops[i].y) < 0.8
-        if !gear && near && g.drops[i].t > 0.35 { g.take_drop(i) } else { i += 1 }
+        if !gear && near && g.drops[i].t > 0.35 && g.room_for(g.drops[i].loot) { g.take_drop(i) } else { i += 1 }
     }
 }
 

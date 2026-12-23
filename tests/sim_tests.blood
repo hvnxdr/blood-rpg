@@ -46,7 +46,7 @@ test "the bot can finish floors" {
     let stuck: u64 = 0
     for seed in 0..12 {
         let g = play_out(seed)
-        if g.phase == .Won { won += 1 }
+        if g.phase == .Cleared { won += 1 }
         if g.phase == .Playing { stuck += 1 }
     }
     assert stuck == 0
@@ -78,7 +78,7 @@ test "the exit stays shut while the warden lives" {
     for m in mut g.mons { m.mood = .Dead }
     g.command(.Leave)
     g.tick()
-    assert g.phase == .Won
+    assert g.phase == .Cleared
 }
 
 test "a bolt costs mana and is refused without it" {
@@ -327,5 +327,46 @@ test "both weapon types drop at every depth, and deeper ones hit harder" {
         }
         assert swords > 30 && axes > 30 && top >= best
         best = top
+    }
+}
+
+test "the stair keeps the hero, fills them up and leads to a harder floor" {
+    let g = rpg.sim.Game.new(2)
+    let easy = g.mons[0].power
+    g.hero.level = 7
+    g.hero.strength = 21
+    g.hero.gold = 90
+    g.hero.life = 3.0
+    g.hero.life_potions = 0
+    g.hero.mana_potions = 6
+    g.hero.bag.push(rpg.items.starter_sword())
+    g.kills = 40
+    let n = rpg.sim.Game.load(g.next_floor())
+    assert n.floor == 2 && n.phase == .Playing && n.mons[0].power > easy
+    assert n.hero.level == 7 && n.hero.strength == 21 && n.hero.gold == 90 && n.kills == 40
+    assert n.hero.life == n.hero.stats().life
+    assert n.hero.life_potions == rpg.sim.LIFE_POTIONS && n.hero.mana_potions == 6
+    assert n.hero.bag.len() == 1 && n.hero.worn[0].is_some()
+    assert n.level.open != g.level.open
+}
+
+test "potions past the limit stay on the floor" {
+    let g = rpg.sim.Game.new(2)
+    g.mons.clear()
+    g.hero.life_potions = rpg.sim.POTIONS - 1
+    for id in 800..802u64 { g.drops.push(rpg.sim.Drop { id, x: g.hero.x, y: g.hero.y, loot: .LifePotion }) }
+    wait(mut g, 60)
+    assert g.hero.life_potions == rpg.sim.POTIONS && g.drops.len() == 1
+}
+
+test "the bot can go several floors down without getting stuck" {
+    for seed in [78u64, 95u64, 17u64] {
+        let g = rpg.sim.Game.new(seed)
+        for _ in 0..3 {
+            rpg.balance.play_floor(mut g)
+            assert g.phase != .Playing
+            if g.phase == .Dead { break }
+            g = rpg.sim.Game.load(g.next_floor())
+        }
     }
 }

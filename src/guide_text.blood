@@ -6,7 +6,7 @@ namespace rpg.guide_text
 
 pub const TEXT: str = r##"
 @page start | - | How a fight works | fight
-<p>You have one hero and one random crypt. Fight through it, wear what you find, kill the [[warden|Warden]] and leave by the stair he guards.</p>
+<p>Fight down through a crypt that never ends. Wear what you find, kill the [[warden|Warden]] on each [[floors|floor]] and take the stair he guards.</p>
 <p>Most fights come down to a few choices:</p>
 <ul>
 <li>Every third swing is a heavy [[finisher]]. Keep the [[combo]] going to reach it.</li>
@@ -137,7 +137,7 @@ pub const TEXT: str = r##"
 <p>Your damage is the weapon's damage raised by Strength, so Strength is worth more with a better weapon.</p>
 
 @page levels | Hero | Leveling up | levels
-<p>Kills give experience. Stronger [[monsters]] give more, and the same monster gives more deeper in the crypt.</p>
+<p>Kills give experience. Stronger [[monsters]] give more, and the same monster gives more the deeper you go.</p>
 <p>A new level gives you {{points}} [[attributes|attribute points]], a little more life and mana, and fills both right up. If you are close to a level, that can save you in a fight.</p>
 {{table_levels}}
 
@@ -148,10 +148,10 @@ pub const TEXT: str = r##"
 <li><strong>Mana potion (W)</strong> restores {{mana_potion}} of your full mana at once.</li>
 </ul>
 <p>Mana comes back slowly by itself, faster with more [[attributes|Energy]]. Life does not. Apart from potions, you only get it back from Hungering [[bonuses|gear]] and by [[levels|leveling up]].</p>
-<p>Walk over potions and gold to pick them up.</p>
+<p>Walk over potions and gold to pick them up. You can carry {{potions_most}} of each potion; any more stay on the floor. Each [[floors|stair]] fills your life and mana, and tops you up to at least {{start_life_potions}} life and {{start_mana_potions}} mana potions.</p>
 
 @page monsters | Monsters | All monsters | monsters
-<p>In each pair, the first number is the weakest one you can meet and the second is one beside the exit. Damage is before your [[armor]].</p>
+<p>These are the numbers on the first [[floors|floor]]. In each pair, the first number is the weakest one you can meet and the second is one beside the exit. Damage is before your [[armor]].</p>
 {{table_monsters}}
 <p>A monster wakes when it can see you within {{notice}} tiles, or when you hit it. Your hero walks {{hero_speed}} tiles a second, faster than all of them.</p>
 
@@ -169,20 +169,20 @@ pub const TEXT: str = r##"
 <p>Your first hit [[stagger|staggers]] it. After that it braces, so expect one attack before your [[finisher]] lands. Its strike only reaches what is in front of it, so stepping aside works.</p>
 
 @page archer | Monsters | Bone Archer | archer
-<p>Stops at a distance and shoots. Archers do not appear in the rooms closest to the start.</p>
+<p>Stops at a distance and shoots. Archers do not appear in the first rooms of the first [[floors|floor]]. After that they can be anywhere.</p>
 {{card_archer}}
 <p>It aims at where you are when the arrow leaves the bow, not at where you are going. Keep moving sideways and it will miss.</p>
 <h2>How to beat it</h2>
 <p>Hit it with [[bolt|Blood Bolt]], or [[dodge]] through the arrow and finish it up close. It is not strong enough to survive long there.</p>
 
 @page brute | Monsters | Flesh Brute | brute
-<p>Slow, tough and dangerous. Brutes appear in the deeper half of the crypt, and they drop [[drops|gear]] more often than anything else.</p>
+<p>Slow, tough and dangerous. Brutes appear in the deeper half of the first [[floors|floor]] and anywhere below it, and they drop [[drops|gear]] more often than anything else.</p>
 {{card_brute}}
 <h2>How to beat it</h2>
 <p>Wait for the red circle, leave it, then attack while the Brute recovers from its [[slam]]. Keep hitting to [[stun]] it, and save your [[finisher]] for when it is stunned.</p>
 
 @page warden | Monsters | Crypt Warden | warden
-<p>Guards the stair with three companions. The stair stays shut until he is dead.</p>
+<p>Guards the stair on every [[floors|floor]] with three companions. These are his numbers on the first one. The stair stays shut until he is dead.</p>
 {{card_warden}}
 <p>His [[slam]] covers more floor than a [[brute|Brute]]'s and reaches further, but gives you the same warning.</p>
 <h2>How to beat him</h2>
@@ -203,6 +203,7 @@ pub const TEXT: str = r##"
 @page bonuses | Loot | Bonuses | loot
 <p>Magic and rare gear carries bonuses. Magic names tell you which: a Swift Hand Axe of the Bear has attack speed and Strength. Rare names tell you nothing, so read the tooltip.</p>
 {{table_bonuses}}
+<p>These are the ranges on the first [[floors|floor]]. Further down, attributes, life, mana, damage and armor bonuses keep growing. Attack speed, critical chance and life per hit do not.</p>
 <p>An item never has the same bonus twice.</p>
 
 @page armorpieces | Loot | Helms, armor and shields | armor
@@ -214,23 +215,39 @@ pub const TEXT: str = r##"
 {{table_drops}}
 <p>A [[brute|Brute]] drops gear {{gear_brute}} of the time. The [[warden|Warden]] has his own fixed drops.</p>
 <h2>Grades by depth</h2>
-<p>The deeper the monster, the better the gear. Depth runs from {{depth_first}} beside the start to {{depth_last}} beside the exit.</p>
+<p>The deeper the monster, the better the gear. Loot depth runs from {{depth_first}} beside the start to {{depth_last}} beside the exit of the first floor, and rises by about {{depth_step}} with each [[floors|floor]].</p>
 {{table_grades}}
+<p>Further down, the best grade becomes more common and the [[bonuses]] keep growing.</p>
 
 @page crypt | The crypt | How a crypt is built | crypt
-<p>Each crypt has up to {{rooms}} rooms joined by corridors, with at least one loop so there is usually another way round. You start in the only empty room. The stair is in the room that is the longest walk away.</p>
+<p>Each floor has up to {{rooms}} rooms joined by corridors, with at least one loop so there is usually another way round. You start in the only empty room. The stair is in the room that is the longest walk away.</p>
 <p>The map in the corner fills in as you explore. Tab turns it on and off. The blue mark is the stair, once you have seen it.</p>
-<h2>Winning and losing</h2>
-<p>Kill the [[warden|Warden]], then take the stair. If you die, the run is over. There are no saves yet.</p>
+<p>Kill the [[warden|Warden]] and the stair opens. It leads to the next [[floors|floor]].</p>
+
+@page floors | The crypt | Floors, dying and saving | crypt
+<p>There is no last floor. The question is how deep you can get.</p>
+<h2>Taking the stair</h2>
+<p>Your level, gear, bag and gold come with you. Your life and mana are filled, and you get [[life|potions]] if you are nearly out. Anything left on the floor is lost, and there is no way back up.</p>
+<h2>Dying</h2>
+<p>You start the same floor again, exactly as you first entered it: same rooms, same monsters, same gear and level. What you found or learned on that floor is undone.</p>
+<h2>Saving</h2>
+<p>The game saves by itself each time you enter a floor, and carries on from there when you open it again. Quitting halfway through a floor puts you back at its start.</p>
+<p>There is one hero at a time. New hero in the pause menu replaces them for good, so it asks twice.</p>
+@why
+<p>Saving at the stair and restarting there after death are the same rule, so quitting never helps or hurts you more than dying does.</p>
 
 @page difficulty | The crypt | How it gets harder | difficulty
-<p>Monsters grow stronger with distance from the start. By the exit they have {{power_growth}} times the life and damage they would have beside it, and give that much more [[levels|experience]].</p>
+<p>Monsters grow stronger with distance from the start of a [[floors|floor]]. By the exit they have {{power_growth}} times the life and damage they would have beside it, and give that much more [[levels|experience]].</p>
 <ul>
-<li>[[archer|Bone Archers]] join in once you leave the first rooms.</li>
-<li>[[brute|Brutes]] join in about halfway.</li>
+<li>On the first floor, [[archer|Bone Archers]] join in once you leave the first rooms, and [[brute|Brutes]] about halfway. Below it, both can be anywhere.</li>
 <li>Rooms get up to two more monsters near the end.</li>
 </ul>
 <p>There is usually more than one way to go. If a room is too much, try another and come back a level stronger.</p>
+<h2>Floor by floor</h2>
+<p>The second floor multiplies monster life and damage by {{floor_two}}, which makes its first rooms about as hard as the end of the first. In each pair, the first number is beside the start and the second beside the exit.</p>
+{{table_floors}}
+@why
+<p>Monsters outgrow what you gain, so every hero meets a floor that stops them. Better gear, well-spent points and clean dodging decide which one it is.</p>
 
 @page controls | The crypt | Controls | fight
 <table><tr><th>Key</th><th>What it does</th></tr>

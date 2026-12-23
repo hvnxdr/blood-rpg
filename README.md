@@ -3,7 +3,9 @@
 A small Diablo-style action RPG written in [Blood](https://blood-lang.org), with SDL3 for the window, input and sound.
 Every sprite, tile and sound is made by code, so there are no asset files.
 
-You get one hero and one random crypt. Fight through it, collect gear, kill the Warden and leave by the stair.
+Fight down through an endless random crypt: collect gear, kill the Warden on each floor and take the stair to a harder one.
+
+The game saves each time you enter a floor and carries on from there next time. If you die, you start that floor again as you entered it. The save is `~/.local/share/blood-rpg/save.json` (or under `$XDG_DATA_HOME`).
 
 ## Run
 
@@ -23,7 +25,7 @@ blood build -o build/blood-rpg
 | Right click | Blood Bolt; in the bag, drop an item |
 | Q / W | Life / mana potion |
 | I / C / Tab | Inventory / character / map |
-| Esc / P | Pause menu: resume, controls, new crypt or quit |
+| Esc / P | Pause menu: resume, controls, new hero or quit |
 | F11 | Full screen |
 
 Swords swing faster and crit more. Axes are slower, but every swing hits everyone in front and stuns heavy enemies sooner.
@@ -42,16 +44,17 @@ Its numbers and pictures come from the game itself, so they always match the bui
 ```sh
 blood test --release              # rules, input and drawing
 ./build/blood-rpg --demo          # watch the bot play
-./build/blood-rpg --simulate 100  # let the bot play 100 floors and print the results
+./build/blood-rpg --simulate 100  # let the bot play 100 heroes and print how far they got
 ./build/blood-rpg --shot a.bmp 30 # save a picture 30 seconds into a bot game
 ```
 
-`--seed N` replays the same crypt.
+`--seed N` plays one particular crypt. Neither it nor `--demo` touches your save.
 
 | File | Holds |
 |---|---|
 | `src/sim.blood` | The rules: combat, monsters, loot, levels. No I/O, same seed gives the same game |
 | `src/map.blood`, `src/items.blood` | Crypt layout and pathfinding; gear and affixes |
+| `src/save.blood` | The hero between floors, and the save file |
 | `src/bot.blood`, `src/balance.blood` | The autoplay bot and the balance report |
 | `src/gfx.blood`, `src/font.blood` | Software canvas, lighting and text |
 | `src/figure.blood`, `src/tiles.blood`, `src/scene.blood`, `src/fx.blood` | Characters, tiles, the scene and effects |
@@ -60,4 +63,4 @@ blood test --release              # rules, input and drawing
 | `src/guide.blood`, `src/guide_text.blood`, `src/guide_page.blood` | The guide: numbers and pictures, words, page design |
 | `src/sdl.blood`, `src/main.blood` | SDL3 binding, main loop and options |
 
-Monster numbers are in `breed` in `src/sim.blood`. After changing them, run `--simulate` and compare the win rate.
+Monster numbers are in `breed` in `src/sim.blood`, and `power_at` sets how they grow per floor. After changing them, run `--simulate` and compare the win rate.

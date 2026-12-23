@@ -30,7 +30,12 @@ pub struct App {
     pub fx: rpg.fx.Fx
     pub scene: rpg.scene.Scene
     pub sound: rpg.sfx.Mixer
-    pub seed: u64
+    /// The hero as they entered this floor. Dying goes back to it.
+    pub entry: rpg.save.Save
+    /// True when `entry` is new and should be written to disk.
+    pub unsaved: bool = false
+    /// True when the hero is safely on disk.
+    pub saved: bool = false
     pub quit: bool = false
     pub bot: bool = false
     pub bag_open: bool = false
@@ -45,6 +50,8 @@ pub struct App {
     shift: bool = false
     /// Which line of the pause menu is chosen.
     pick: u64 = 0
+    /// The first click on New hero only asks for a second one.
+    sure: bool = false
     cam: rpg.scene.Camera
     time: f32 = 0.0
     ticks: u64 = 0
@@ -54,34 +61,52 @@ pub struct App {
     end_t: f32 = 0.0
 }
 
-pub fn App.new(seed: u64) -> App {
-    let game = rpg.sim.Game.new(seed)
+pub fn App.new(seed: u64) -> App { App.load(rpg.save.fresh(seed)) }
+
+pub fn App.load(move entry: rpg.save.Save) -> App {
+    let game = rpg.sim.Game.load(entry.clone())
     let cam = rpg.scene.Camera.follow(game.hero.x, game.hero.y, game.hero.x, game.hero.y)
-    App { game: move game, fx: rpg.fx.Fx.new(), scene: rpg.scene.Scene.new(), sound: rpg.sfx.Mixer.new(), seed, cam }
+    App { game: move game, fx: rpg.fx.Fx.new(), scene: rpg.scene.Scene.new(), sound: rpg.sfx.Mixer.new(), entry: move entry, cam }
 }
 
+/// Give up this hero and start again from the first floor.
 priv fn App.restart(mut a: App) {
-    a.seed = std.rand.splitmix_mix(a.seed + 1) % 1_000_000
-    a.game = rpg.sim.Game.new(a.seed)
+    a.entry = rpg.save.fresh(std.rand.splitmix_mix(a.entry.seed ^ 1) % 1_000_000)
+    a.unsaved = true
+    a.enter()
+}
+
+priv fn App.descend(mut a: App) {
+    a.entry = a.game.next_floor()
+    a.unsaved = true
+    a.enter()
+}
+
+/// Start the floor that `entry` describes.
+priv fn App.enter(mut a: App) {
+    a.game = rpg.sim.Game.load(a.entry.clone())
     a.fx = rpg.fx.Fx.new()
     a.scene.reset()
     a.cam = rpg.scene.Camera.follow(a.game.hero.x, a.game.hero.y, a.game.hero.x, a.game.hero.y)
     a.held = .None
+    a.right = false
     a.end_t = 0.0
     a.paused = false
+    a.fx.say("Floor ${a.game.floor}")
 }
 
 pub fn App.pause(mut a: App) {
     a.paused = true
     a.help = false
     a.pick = 0
+    a.sure = false
     a.held = .None
     a.right = false
 }
 
 // ---- Pause menu ----
 
-const MENU: [str; 4] = ["Resume", "Controls", "New crypt", "Quit game"]
+const MENU: [str; 4] = ["Resume", "Controls", "New hero", "Quit game"]
 const MENU_X: i64 = 250
 const MENU_Y: i64 = 146
 const MENU_W: i64 = 140
@@ -96,11 +121,17 @@ priv fn App.menu_at(a: App) -> Option<u64> {
     .None
 }
 
+/// Choose a line. Moving away takes back the first half of New hero.
+priv fn App.point(mut a: App, line: u64) {
+    if a.pick != line { a.sure = false }
+    a.pick = line
+}
+
 priv fn App.choose(mut a: App, line: u64) {
     match line {
         0 => a.paused = false,
         1 => a.help = true,
-        2 => a.restart(),
+        2 => if a.sure { a.restart() } else { a.sure = true },
         _ => a.quit = true,
     }
 }
@@ -113,12 +144,15 @@ priv fn App.menu_input(mut a: App, i: Input) {
         return
     }
     match i {
-        .LeftDown => if a.menu_at() is .Some(line) { a.choose(line) } else {},
+        .LeftDown => if a.menu_at() is .Some(line) {
+            a.point(line)
+            a.choose(line)
+        } else {},
         .Press(key) => match key {
             .Escape | .Pause => a.paused = false,
             .Enter => a.choose(a.pick),
-            .Up => a.pick = (a.pick + MENU.len() - 1) % MENU.len(),
-            .Down => a.pick = (a.pick + 1) % MENU.len(),
+            .Up => a.point((a.pick + MENU.len() - 1) % MENU.len()),
+            .Down => a.point((a.pick + 1) % MENU.len()),
             _ => {},
         },
         _ => {},
@@ -127,15 +161,17 @@ priv fn App.menu_input(mut a: App, i: Input) {
 
 priv fn App.draw_menu(a: App, mut c: rpg.gfx.Canvas) {
     c.shade(0, 0, rpg.gfx.W, rpg.gfx.H, 0, 140u32)
-    window(mut c, 230, 100, 180, 150)
+    window(mut c, 200, 100, 240, 168)
     c.text_mid(320, 114, "Paused", 0xffe0a0, 2)
     for i in 0..MENU.len() {
         let y = MENU_Y + i.to_i64() * MENU_STEP
         let on = a.pick == i
         c.rect(MENU_X, y, MENU_W, 20, if on { 0x5a4020 } else { 0x241c16 })
         c.frame(MENU_X, y, MENU_W, 20, if on { 0xb08c50 } else { 0x4a3a28 })
-        c.text_mid(320, y + 6, MENU[i], if on { 0xffe8a0 } else { 0xb8a888 }, 1)
+        let sure = i == 2 && a.sure
+        c.text_mid(320, y + 6, if sure { "Lose this hero for good?" } else { MENU[i] }, if sure { 0xff6040 } else if on { 0xffe8a0 } else { 0xb8a888 }, 1)
     }
+    c.text_mid(320, 250, if a.saved { "Saved at the start of floor ${a.game.floor}" } else { "This hero is not being saved" }, 0x9a8460, 1)
 }
 
 pub fn App.input(mut a: App, i: Input) {
@@ -143,7 +179,7 @@ pub fn App.input(mut a: App, i: Input) {
     if i is .Mouse { x, y } {
         a.mouse_x = x
         a.mouse_y = y
-        if a.menu_at() is .Some(line) { a.pick = line }
+        if a.menu_at() is .Some(line) { a.point(line) }
         return
     }
     if i is .Shift(down) {
@@ -184,7 +220,7 @@ pub fn App.input(mut a: App, i: Input) {
             },
             .Pause => a.pause(),
             .Up | .Down => {},
-            .Enter => if a.game.phase != .Playing && a.end_t > 0.8 { a.restart() } else {},
+            .Enter => if a.game.phase != .Playing && a.end_t > 0.8 { if a.game.phase == .Dead { a.enter() } else { a.descend() } } else {},
             .Escape => {
                 if a.bag_open || a.sheet_open {
                     a.bag_open = false
@@ -307,6 +343,9 @@ pub fn App.tick(mut a: App) {
     let hy = a.game.hero.y
     a.cam = rpg.scene.Camera.follow(a.cam.x + (hx - a.cam.x) * 0.14, a.cam.y + (hy - a.cam.y) * 0.14, hx, hy)
     if a.game.phase != .Playing { a.end_t += rpg.sim.DT }
+    if a.game.phase == .Cleared && a.end_t > 1.6 { a.descend() }
+    // The bot would die the same way again, so it starts over.
+    if a.bot && a.game.phase == .Dead && a.end_t > 4.0 { a.restart() }
     a.find_hover()
 }
 
@@ -495,7 +534,7 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
         }
         c.text_mid(320, 13, m.name(), if m.warden { 0xffc040 } else { 0xf0e8d8 }, 1)
     } else if a.hover_exit {
-        c.text_mid(320, 13, if a.game.warden_alive() { "Sealed stair" } else { "Leave the crypt" }, 0xa0c8ff, 1)
+        c.text_mid(320, 13, if a.game.warden_alive() { "Sealed stair" } else { "Down to floor ${a.game.floor + 1}" }, 0xa0c8ff, 1)
     }
     for d in a.game.drops {
         if !a.game.can_see(d.x, d.y) { continue }
@@ -518,6 +557,7 @@ priv fn App.minimap(a: App, mut c: rpg.gfx.Canvas) {
     let ox: i64 = if a.bag_open { 90 } else { 566 }
     if a.bag_open && a.sheet_open { return }
     let oy: i64 = 62
+    c.text_mid(ox, 4, "Floor ${a.game.floor}", 0xc8b088, 1)
     for y in 0..rpg.map.H {
         for x in 0..rpg.map.W {
             if !a.game.level.seen[rpg.map.idx(x, y)] { continue }
@@ -692,13 +732,13 @@ priv fn App.end_screen(a: App, mut c: rpg.gfx.Canvas) {
     let k = std.f32.min(a.end_t * 0.6, 0.65)
     c.shade(0, 0, rpg.gfx.W, rpg.gfx.H, if a.game.phase == .Dead { 0x200000 } else { 0x000818 }, (k * 256.0).to_u32())
     if a.end_t < 0.5 { return }
-    let won = a.game.phase == .Won
-    c.text_mid(320, 110, if won { "You escaped the crypt" } else { "You have died" }, if won { 0xffe0a0 } else { 0xe02020 }, 4)
+    let won = a.game.phase == .Cleared
+    c.text_mid(320, 110, if won { "Floor ${a.game.floor} cleared" } else { "You have died" }, if won { 0xffe0a0 } else { 0xe02020 }, 4)
     let t = a.game.time.to_i64()
     let sec = t % 60
     let pad = if sec < 10 { "0" } else { "" }
     c.text_mid(320, 168, "Level ${a.game.hero.level}    Kills ${a.game.kills}    Gold ${a.game.hero.gold}    Time ${t / 60}:$pad$sec", 0xe0d8c8, 1)
-    c.text_mid(320, 196, "Press Enter for a new crypt", 0xb8a888, 2)
+    if !won { c.text_mid(320, 196, "Press Enter to try floor ${a.game.floor} again", 0xb8a888, 2) }
 }
 
 priv fn help_box(mut c: rpg.gfx.Canvas) {
@@ -714,7 +754,7 @@ priv fn help_box(mut c: rpg.gfx.Canvas) {
         let _ = c.text(214, y, left[i], 0xe8c878, 1)
         let _ = c.text(292, y, right[i], 0xd8d0c0, 1)
     }
-    c.text_mid(320, 226, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
+    c.text_mid(320, 226, "Kill the Warden and take the stair down", 0xa0c8ff, 1)
 }
 
 /// The camera to draw with, screen shake included.

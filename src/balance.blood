@@ -1,31 +1,43 @@
-/// `--simulate N`: let the bot play N floors without a window and print how each one went.
+/// `--simulate N`: let the bot play N heroes without a window and print how far each one got.
 namespace rpg.balance
 
-pub fn play_out(seed: u64) -> rpg.sim.Game {
-    let g = rpg.sim.Game.new(seed)
+/// How many floors each hero may go down.
+const DEEPEST: i64 = 8
+
+/// Let the bot play until the floor ends.
+pub fn play_floor(mut g: rpg.sim.Game) {
     for i in 0..54_000u64 {
         if g.phase != .Playing { break }
         if i % 6 == 0 { rpg.bot.play(mut g) }
         g.tick()
         g.cues.clear()
     }
-    g
 }
 
-pub fn report(floors: u64) -> str {
-    let out = "seed result  time level kills left life     damage armor potions gold\n"
-    let won: u64 = 0
-    for seed in 0..floors {
-        let g = play_out(seed)
-        let left: u64 = 0
-        for m in g.mons {
-            if m.alive() { left += 1 }
+/// Heroes `first .. first + heroes`. Each plays until death or the deepest floor.
+pub fn report(first: u64, heroes: u64) -> str {
+    let out = "seed floor result time level kills left damage armor crit life potions gold\n"
+    let tried: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
+    let cleared: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
+    for seed in first..first + heroes {
+        let g = rpg.sim.Game.new(seed)
+        while true {
+            let began = g.time
+            tried[g.floor.to_u64()] += 1
+            play_floor(mut g)
+            let left: u64 = 0
+            for m in g.mons {
+                if m.alive() { left += 1 }
+            }
+            let s = g.hero.stats()
+            let end = match g.phase { .Cleared => "cleared", .Dead => "died", .Playing => "stuck" }
+            out.push("$seed ${g.floor} $end ${(g.time - began).to_i64()}s ${g.hero.level} ${g.kills} $left ${s.dmg_min}-${s.dmg_max} ${s.armor} ${s.crit} ${s.life.to_i64()} ${g.hero.life_potions}+${g.hero.mana_potions} ${g.hero.gold}\n")
+            if g.phase != .Cleared { break }
+            cleared[g.floor.to_u64()] += 1
+            if g.floor == DEEPEST { break }
+            g = rpg.sim.Game.load(g.next_floor())
         }
-        let s = g.hero.stats()
-        let end = match g.phase { .Won => "won ", .Dead => "died", .Playing => "stuck" }
-        if g.phase == .Won { won += 1 }
-        out.push("$seed    $end    ${g.time.to_i64()}s  ${g.hero.level}     ${g.kills}    $left   ${g.hero.life.to_i64()}/${s.life.to_i64()}  ${s.dmg_min}-${s.dmg_max}  ${s.armor}    ${g.hero.life_potions}+${g.hero.mana_potions}     ${g.hero.gold}\n")
     }
-    out.push("won $won of $floors\n")
+    for f in 1..DEEPEST.to_u64() + 1 { out.push("floor $f: cleared ${cleared[f]} of ${tried[f]}\n") }
     out
 }

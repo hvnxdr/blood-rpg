@@ -99,7 +99,7 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
             f.burst(x, y, 90, 4.5, 0xc01818, false)
             f.stain(x, y, 1.1)
             f.shake = 0.6
-            f.say("The way out is open")
+            f.say("The stair is open")
         },
         .Hurt => {
             f.burst(x, y, 6, 1.6, 0xd02020, false)
@@ -125,8 +125,9 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
         .Gold => f.float(x, y, "+${c.n} gold", 0xffd860, false),
         .Wake => if c.n == 1 { f.say("The Crypt Warden wakes") } else {},
         .Refuse => match c.n {
-            1 => f.say("The Warden still guards the way out"),
+            1 => f.say("The Warden still guards the stair"),
             2 => f.say("Your bag is full"),
+            3 => f.say("You cannot carry more of these"),
             _ => {},
         },
         .Died => {

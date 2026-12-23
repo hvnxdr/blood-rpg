@@ -1,0 +1,92 @@
+/// A hero between floors. Taking the stair, trying a floor again and loading from disk all go
+/// through one `Save`, so they always give the same hero on the same floor.
+namespace rpg.save
+
+const VERSION: i64 = 1
+const FILE: str = "save.json"
+
+@derive(std.Json)
+pub struct Save {
+    pub version: i64 = VERSION
+    /// The seed of the whole run. Each floor makes its own from it.
+    pub seed: u64
+    pub floor: i64 = 1
+    pub kills: i64 = 0
+    pub seconds: i64 = 0
+    pub level: i64 = 1
+    pub xp: i64 = 0
+    pub points: i64 = 0
+    pub strength: i64 = 10
+    pub dexterity: i64 = 10
+    pub vitality: i64 = 10
+    pub energy: i64 = 10
+    pub gold: i64 = 0
+    pub life_potions: i64 = rpg.sim.LIFE_POTIONS
+    pub mana_potions: i64 = rpg.sim.MANA_POTIONS
+    pub bag: Vec<rpg.items.Item> = []
+    pub worn: Vec<Option<rpg.items.Item>> = []
+}
+
+/// A new hero at the top of a new crypt.
+pub fn fresh(seed: u64) -> Save {
+    let s = Save { seed }
+    s.worn.push(.Some(rpg.items.starter_sword()))
+    for _ in 1..rpg.items.SLOTS { s.worn.push(.None) }
+    s
+}
+
+priv fn sound_item(it: rpg.items.Item) -> bool {
+    it.base < (if it.slot == .Weapon { rpg.items.WEAPONS } else { rpg.items.GRADES })
+}
+
+/// True when the game can run with these numbers. The file may be damaged or edited by hand.
+priv fn Save.sound(s: Save) -> bool {
+    if s.version != VERSION || s.floor < 1 || s.floor > 9999 || s.level < 1 || s.level > 9999 { return false }
+    for n in [s.kills, s.seconds, s.xp, s.points, s.gold, s.life_potions, s.mana_potions] {
+        if n < 0 || n > 1_000_000_000 { return false }
+    }
+    for n in [s.strength, s.dexterity, s.vitality, s.energy] {
+        if n < 1 || n > 1_000_000 { return false }
+    }
+    if s.worn.len() != rpg.items.SLOTS || s.bag.len() > rpg.sim.BAG { return false }
+    if s.life_potions > rpg.sim.POTIONS || s.mana_potions > rpg.sim.POTIONS { return false }
+    for i in 0..s.worn.len() {
+        if s.worn[i] is .Some(it) {
+            if rpg.items.slot_index(it.slot) != i || !sound_item(it) { return false }
+        }
+    }
+    for it in s.bag {
+        if !sound_item(it) { return false }
+    }
+    true
+}
+
+pub enum Found {
+    Nothing
+    Hero { save: Save }
+    /// There was a file, but not one this game can use. It was moved aside.
+    Broken
+    /// There may be a file, but it cannot be read. Leave it alone.
+    Locked
+}
+
+pub fn load(dir: str) -> Found needs { std.sys.Fs } {
+    let path = "$dir/$FILE"
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Nothing } else { .Locked },
+        std.Malformed { .. } => "",
+    }
+    if (try std.json.decode<Save>(text)).ok() is .Some(s) && s.sound() { return Found.Hero(s.clone()) }
+    if (try std.sys.Fs.rename(path, "$path.broken")).is_ok() { .Broken } else { .Locked }
+}
+
+/// Write the hero beside the old file first, so a crash half way never loses both.
+pub fn store(dir: str, s: Save) -> bool needs { std.sys.Fs } {
+    let text = std.json.encode_pretty(s)
+    let bytes = std.bytes.Bytes.with_capacity(text.len())
+    bytes.push_str(text)
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let path = "$dir/$FILE"
+    if (try std.sys.Fs.write("$path.new", std.bytes.Bytes.into_vec(move bytes))).is_err() { return false }
+    (try std.sys.Fs.rename("$path.new", path)).is_ok()
+}

@@ -118,7 +118,7 @@ pub fn Mixer.cue(mut m: Mixer, c: rpg.sim.Cue) {
         .DropGear => m.play(DROP, 0.4),
         .DropRare => m.play(RARE, 0.6),
         .Drink => m.play(DRINK, 0.5),
-        .LevelUp | .Won => m.play(LEVEL, 0.7),
+        .LevelUp | .Cleared => m.play(LEVEL, 0.7),
         .Equip => m.play(EQUIP, 0.5),
         .Refuse => m.play(REFUSE, 0.4),
         .Step => m.play(STEP, 0.3),

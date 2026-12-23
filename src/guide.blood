@@ -173,6 +173,10 @@ pub fn facts() -> Vec<Fact> {
     add(mut out, "rooms", "${rpg.map.ROOMS}")
     add(mut out, "depth_first", "${rpg.sim.item_power(rpg.sim.POWER_START)}")
     add(mut out, "depth_last", "${rpg.sim.item_power(rpg.sim.POWER_START + rpg.sim.POWER_GROWTH)}")
+    add(mut out, "floor_two", num(rpg.sim.power_at(2, 0.0) / rpg.sim.power_at(1, 0.0)))
+    add(mut out, "depth_step", num(rpg.sim.FLOOR_REWARD * rpg.sim.LOOT_STEP))
+    add(mut out, "potions_most", "${rpg.sim.POTIONS}")
+    add(mut out, "table_floors", floor_table())
     add(mut out, "power_growth", num((rpg.sim.POWER_START + rpg.sim.POWER_GROWTH) / rpg.sim.POWER_START))
     add(mut out, "full_screen_key", "F11")
     add(mut out, "table_armor", armor_table())
@@ -192,6 +196,24 @@ pub fn facts() -> Vec<Fact> {
     add(mut out, "card_brute", card(.Brute, false))
     add(mut out, "card_warden", card(.Brute, true))
     out
+}
+
+/// What the same monster is like at the start and the exit of each floor.
+priv fn floor_table() -> str {
+    let t = table(["Floor", "Life and damage", "[[skeleton|Skeleton]] life", "Skeleton damage", "[[warden|Warden]] life", "[[drops|Loot depth]]"])
+    for floor in 1..9i64 {
+        let near = rpg.sim.power_at(floor, 0.0)
+        let far = rpg.sim.power_at(floor, 1.0)
+        let a = strength(.Skeleton, false, near)
+        let z = strength(.Skeleton, false, far)
+        let w = strength(.Brute, true, far)
+        row(mut t, [
+            "$floor", "${num((near / rpg.sim.POWER_START * 10.0).round() / 10.0)} times", "${a.0} to ${z.0}", "${a.1} to ${z.1}", w.0.clone(),
+            span(rpg.sim.item_power(rpg.sim.reward_at(floor, 0.0)), rpg.sim.item_power(rpg.sim.reward_at(floor, 1.0))),
+        ])
+    }
+    close(mut t)
+    t
 }
 
 priv fn armor_table() -> str {

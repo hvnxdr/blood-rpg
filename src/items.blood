@@ -1,15 +1,15 @@
 namespace rpg.items
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Slot { Weapon, Helm, Armor, Shield, Ring }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Rarity { Normal, Magic, Rare }
 
 pub const SLOTS: u64 = 5
 
 /// Everything a piece of gear can change. Zero means no effect.
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Mods {
     pub dmg_min: i64 = 0
     pub dmg_max: i64 = 0
@@ -42,6 +42,7 @@ pub fn Mods.plus(a: Mods, b: Mods) -> Mods {
     }
 }
 
+@derive(std.Json)
 pub struct Item {
     pub name: str
     pub slot: Slot
@@ -123,6 +124,8 @@ pub fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
 
 pub struct Affix { pub word: str, pub mods: Mods, pub prefix: bool }
 
+/// The item power past which the steady bonuses stop growing.
+pub const STEADY: i64 = 5
 pub const AFFIXES: u64 = 10
 /// Fewest and most bonuses on an item.
 pub const MAGIC_BONUSES: (i64, i64) = (1, 2)
@@ -133,6 +136,8 @@ pub const WEAPONS: u64 = 6
 /// One random affix. `power` runs from about 1 near the start to 5 at the exit.
 pub fn affix(mut r: std.rand.Rng, s: Slot, kind: u64, power: i64) -> Affix {
     let small = rpg.map.roll(mut r, 1, 1 + power)
+    // Percentages and life per hit stop growing after the first floor, or they would run away.
+    let steady = std.num.min(small, 1 + STEADY)
     let big = rpg.map.roll(mut r, 3 + power, 6 + power * 4)
     match kind {
         0 => Affix { word: "Bear", mods: Mods { strength: small + 1 }, prefix: false },
@@ -141,9 +146,9 @@ pub fn affix(mut r: std.rand.Rng, s: Slot, kind: u64, power: i64) -> Affix {
         3 => Affix { word: "Owl", mods: Mods { energy: small + 1 }, prefix: false },
         4 => Affix { word: "Stout", mods: Mods { life: big }, prefix: true },
         5 => Affix { word: "Azure", mods: Mods { mana: big }, prefix: true },
-        6 => Affix { word: "Swift", mods: Mods { haste: 4 + small * 3 }, prefix: true },
-        7 => Affix { word: "Keen", mods: Mods { crit: 2 + small * 2 }, prefix: true },
-        8 => Affix { word: "Hungering", mods: Mods { leech: 1 + small }, prefix: true },
+        6 => Affix { word: "Swift", mods: Mods { haste: 4 + steady * 3 }, prefix: true },
+        7 => Affix { word: "Keen", mods: Mods { crit: 2 + steady * 2 }, prefix: true },
+        8 => Affix { word: "Hungering", mods: Mods { leech: 1 + steady }, prefix: true },
         _ => if s == .Weapon {
             Affix { word: "Cruel", mods: Mods { dmg_min: small, dmg_max: small * 2 }, prefix: true }
         } else {

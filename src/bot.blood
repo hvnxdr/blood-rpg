@@ -41,11 +41,13 @@ pub fn play(mut g: rpg.sim.Game) {
         }
         return
     }
+    // Finish fetching something before looking again, or two targets can pull back and forth for ever.
+    if g.hero.goal is .Loot(id) && g.find_drop(id).is_some() { return }
     let loot: Option<u64> = .None
     let loot_d: f32 = 9.0
     for d in g.drops {
         let r = rpg.sim.dist(g.hero.x, g.hero.y, d.x, d.y)
-        let skip = d.loot is .Gear(_) && g.hero.bag.len() >= rpg.sim.BAG
+        let skip = if d.loot is .Gear(it) { !better(g, it) } else { !g.room_for(d.loot) }
         if r < loot_d && !skip {
             loot_d = r
             loot = .Some(d.id)
@@ -86,15 +88,20 @@ priv fn escape_slam(mut g: rpg.sim.Game) -> bool {
     true
 }
 
+/// True for a piece worth more than what is worn in its place.
+priv fn better(g: rpg.sim.Game, it: rpg.items.Item) -> bool {
+    let have = if g.hero.worn[rpg.items.slot_index(it.slot)] is .Some(w) { rpg.items.worth(w.mods) } else { 0 }
+    rpg.items.worth(it.mods) > have
+}
+
 /// Put on one better piece, or throw the rest away. True if something changed.
 priv fn wear_best(mut g: rpg.sim.Game) -> bool {
     if g.hero.bag.len() == 0 { return false }
     let at = g.hero.bag.len() - 1
-    let slot = rpg.items.slot_index(g.hero.bag[at].slot)
-    let have = if g.hero.worn[slot] is .Some(w) { rpg.items.worth(w.mods) } else { 0 }
-    if rpg.items.worth(g.hero.bag[at].mods) > have {
+    if better(g, g.hero.bag[at]) {
         g.command(.Equip(at))
         return true
     }
-    false
+    g.command(.Discard(at))
+    true
 }
