@@ -2,7 +2,7 @@
 namespace rpg.app
 
 @derive(Copy, Eq)
-pub enum Key { Bag, Sheet, Map, Life, Mana, Dodge, Enter, Escape, Pause, Help, Up, Down }
+pub enum Key { Bag, Sheet, Map, Life, Mana, Dodge, Enter, Escape, Pause, Up, Down }
 
 @derive(Copy)
 pub enum Input {
@@ -117,7 +117,6 @@ priv fn App.menu_input(mut a: App, i: Input) {
         .Press(key) => match key {
             .Escape | .Pause => a.paused = false,
             .Enter => a.choose(a.pick),
-            .Help => a.help = true,
             .Up => a.pick = (a.pick + MENU.len() - 1) % MENU.len(),
             .Down => a.pick = (a.pick + 1) % MENU.len(),
             _ => {},
@@ -185,7 +184,6 @@ pub fn App.input(mut a: App, i: Input) {
             },
             .Pause => a.pause(),
             .Up | .Down => {},
-            .Help => a.help = !a.help,
             .Enter => if a.game.phase != .Playing && a.end_t > 0.8 { a.restart() } else {},
             .Escape => {
                 if a.bag_open || a.sheet_open {
@@ -468,8 +466,6 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
         c.text_mid(320, 326, "${h.points} points to spend - press C", if (a.time * 4.0).sin() > 0.0 { 0xffe070 } else { 0xb89838 }, 1)
     }
 
-    let _ = c.text(458, 348, "H: controls", 0x9a8460, 1)
-
     // What the mouse is on.
     if a.game.find(a.hover_mon) is .Some(i) {
         let m = a.game.mons[i]
@@ -685,19 +681,19 @@ priv fn App.end_screen(a: App, mut c: rpg.gfx.Canvas) {
 }
 
 priv fn help_box(mut c: rpg.gfx.Canvas) {
-    window(mut c, 200, 74, 240, 184)
+    window(mut c, 200, 74, 240, 172)
     c.text_mid(320, 84, "Blood RPG", 0xe04030, 2)
-    let left: [str; 10] = ["Left click", "Shift + click", "Right click", "Space", "Q / W", "I / C", "Tab", "Esc / P", "F11", "H"]
-    let right: [str; 10] = [
+    let left: [str; 9] = ["Left click", "Shift + click", "Right click", "Space", "Q / W", "I / C", "Tab", "Esc / P", "F11"]
+    let right: [str; 9] = [
         "Move, attack, pick up", "Attack without moving", "Blood Bolt (uses mana)", "Dodge towards the mouse",
-        "Life / mana potion", "Inventory / character", "Map", "Pause: resume or quit", "Full screen", "This help",
+        "Life / mana potion", "Inventory / character", "Map", "Pause: resume or quit", "Full screen",
     ]
-    for i in 0..10u64 {
+    for i in 0..9u64 {
         let y = 108 + i.to_i64() * 12
         let _ = c.text(214, y, left[i], 0xe8c878, 1)
         let _ = c.text(292, y, right[i], 0xd8d0c0, 1)
     }
-    c.text_mid(320, 238, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
+    c.text_mid(320, 226, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
 }
 
 /// The camera to draw with, screen shake included.

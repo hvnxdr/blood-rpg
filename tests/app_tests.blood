@@ -217,11 +217,9 @@ test "shift and space are decoded" {
 
 test "the controls guide can be opened again after closing it" {
     let a = rpg.app.App.new(3)
-    press(mut a, .Help)
-    assert !a.help
-    press(mut a, .Help)
-    assert a.help && !a.paused
-    // From the pause menu, closing the guide goes back to the menu.
+    press(mut a, .Escape)
+    assert !a.help && !a.paused
+    // Closing the guide goes back to the menu it was opened from.
     a.pause()
     assert !a.help
     mouse(mut a, 320, 180)

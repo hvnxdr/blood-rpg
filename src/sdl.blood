@@ -91,7 +91,6 @@ priv fn key(scancode: u32) -> Event {
         88 => .Enter,
         41 => .Escape,
         19 => .Pause,
-        11 => .Help,
         44 => .Dodge,
         82 => .Up,
         81 => .Down,

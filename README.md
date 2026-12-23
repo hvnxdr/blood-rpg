@@ -22,8 +22,8 @@ blood build -o build/blood-rpg
 | Right click | Blood Bolt; in the bag, drop an item |
 | Q / W | Life / mana potion |
 | I / C / Tab | Inventory / character / map |
-| Esc / P | Pause menu: resume, new crypt or quit |
-| F11 / H | Full screen / show the controls (also in the pause menu) |
+| Esc / P | Pause menu: resume, controls, new crypt or quit |
+| F11 | Full screen |
 
 ## Develop
 
