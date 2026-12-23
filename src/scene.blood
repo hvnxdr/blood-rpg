@@ -34,12 +34,15 @@ pub fn Camera.world(c: Camera, sx: f32, sy: f32) -> (f32, f32) {
     ((a + b) * 0.5, (b - a) * 0.5)
 }
 
-/// Outlines of whoever stands behind a wall.
+/// Outlines of people and loot behind a wall. Gear uses the color of its rarity.
 pub const HERO_GHOST: u32 = 0x78d0ff
 pub const MONSTER_GHOST: u32 = 0xe84838
 pub const HOVER_GHOST: u32 = 0xffa070
+pub const GOLD_GHOST: u32 = 0xffd040
+pub const LIFE_GHOST: u32 = 0xff6888
+pub const MANA_GHOST: u32 = 0x6888ff
 
-/// One outline pixel of a figure, shown only if a wall was drawn over it later.
+/// One outline pixel of a figure or a piece of loot, shown only if a wall was drawn over it later.
 @derive(Copy)
 struct Ghost { at: u64, color: u32, turn: u64 }
 
@@ -154,7 +157,9 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
         if m.heavy() && m.mood == .Windup && g.can_see(m.x, m.y) { s.draw_danger(mut c, m, cam) }
     }
     for d in g.drops {
-        if g.can_see(d.x, d.y) { draw_drop(mut c, cam, d, time) }
+        if !g.can_see(d.x, d.y) { continue }
+        draw_drop(mut c, cam, d, time)
+        s.trace_drop(cam, d)
     }
 
     for i in 0..g.mons.len() {
@@ -230,6 +235,42 @@ priv fn Scene.trace(mut s: Scene, x: i64, y: i64, color: u32) {
             let at = ((oy + v) * rpg.gfx.W + ox + u).to_u64()
             s.owner[at] = s.turn
             if part == .Edge { s.ghosts.push(Ghost { at, color, turn: s.turn }) }
+        }
+    }
+}
+
+/// True where a piece of loot is solid, measured from where it is drawn.
+priv fn loot_at(loot: rpg.sim.Loot, x: i64, y: i64) -> bool {
+    match loot {
+        .Gold(_) => (x - 1) * (x - 1) + (2 * y + 1) * (2 * y + 1) < 44,
+        .LifePotion | .ManaPotion => x * x + (y + 4) * (y + 4) < 23 || (x >= -1 && x <= 1 && y >= -11 && y < -4),
+        .Gear(_) => x >= -6 && x < 6 && y >= -5 && y < 1,
+    }
+}
+
+/// Remember the outline of a piece of loot, as `trace` does for a figure.
+priv fn Scene.trace_drop(mut s: Scene, cam: Camera, d: rpg.sim.Drop) {
+    let p = cam.at(d.x, d.y, hop(d))
+    let color = match d.loot {
+        .Gold(_) => GOLD_GHOST,
+        .LifePotion => LIFE_GHOST,
+        .ManaPotion => MANA_GHOST,
+        .Gear(it) => rarity_color(it.rarity),
+    }
+    s.turn += 1
+    s.corners.push(rpg.figure.corner(p.0, p.1))
+    for v in -13i64..5 {
+        for u in -9i64..10 {
+            let x = p.0 + u
+            let y = p.1 + v
+            if x < 0 || y < 0 || x >= rpg.gfx.W || y >= rpg.gfx.H { continue }
+            let at = (y * rpg.gfx.W + x).to_u64()
+            if loot_at(d.loot, u, v) {
+                s.owner[at] = s.turn
+            } else if loot_at(d.loot, u - 1, v) || loot_at(d.loot, u + 1, v) || loot_at(d.loot, u, v - 1) || loot_at(d.loot, u, v + 1) {
+                s.owner[at] = s.turn
+                s.ghosts.push(Ghost { at, color, turn: s.turn })
+            }
         }
     }
 }
@@ -333,10 +374,11 @@ priv fn draw_stars(mut c: rpg.gfx.Canvas, m: rpg.sim.Monster, cam: Camera, time:
     }
 }
 
+/// Loot pops up and lands. How high it is now.
+priv fn hop(d: rpg.sim.Drop) -> f32 { std.f32.max(0.0, (std.f32.min(d.t * 3.2, 1.0) * 3.14).sin() * 0.6) }
+
 priv fn draw_drop(mut c: rpg.gfx.Canvas, cam: Camera, d: rpg.sim.Drop, time: f32) {
-    // Loot pops up and lands.
-    let hop = std.f32.max(0.0, (std.f32.min(d.t * 3.2, 1.0) * 3.14).sin() * 0.6)
-    let p = cam.at(d.x, d.y, hop)
+    let p = cam.at(d.x, d.y, hop(d))
     let g = cam.at(d.x, d.y, 0.0)
     c.ellipse(g.0, g.1 + 1, 7, 3, 0, 110u32)
     match d.loot {

@@ -277,6 +277,13 @@ fn behind_pillar(hidden: bool) -> rpg.app.App {
             a.game.hero.x = x.to_f32() - back
             a.game.hero.y = y.to_f32() - back
             a.game.mons.push(rpg.sim.Monster { id: 900, kind: .Skeleton, x: a.game.hero.x - 0.3, y: a.game.hero.y + 0.3, life: 50.0, max_life: 50.0, power: 0.1, mood: .Stagger, stun: 99.0 })
+            // Out of the hero's reach, one kind each, along the back of the pillar.
+            let far = if hidden { 0.05 } else { 1.0 }
+            a.game.hero.life_potions = rpg.sim.POTIONS
+            a.game.hero.mana_potions = rpg.sim.POTIONS
+            a.game.drops.push(rpg.sim.Drop { id: 950, x: x.to_f32() + 0.3, y: y.to_f32() - far, loot: .LifePotion })
+            a.game.drops.push(rpg.sim.Drop { id: 951, x: x.to_f32() - far, y: y.to_f32() + 0.3, loot: .ManaPotion })
+            a.game.drops.push(rpg.sim.Drop { id: 952, x: x.to_f32() + 0.65, y: y.to_f32() - far, loot: rpg.sim.Loot.Gold(5) })
             a.help = false
             a.map_open = false
             for _ in 0..90 { a.tick() }
@@ -286,12 +293,14 @@ fn behind_pillar(hidden: bool) -> rpg.app.App {
     rpg.app.App.new(0)
 }
 
-test "the hero and monsters show as outlines behind a wall, and only there" {
+test "the hero, monsters and loot show as outlines behind a wall, and only there" {
     let c = rpg.gfx.Canvas.new()
     let a = behind_pillar(true)
     a.draw(mut c)
     assert count(c, rpg.scene.HERO_GHOST) > 30 && count(c, rpg.scene.MONSTER_GHOST) > 30
+    for color in [rpg.scene.LIFE_GHOST, rpg.scene.MANA_GHOST, rpg.scene.GOLD_GHOST] { assert count(c, color) > 5 }
     let b = behind_pillar(false)
     b.draw(mut c)
     assert count(c, rpg.scene.HERO_GHOST) == 0 && count(c, rpg.scene.MONSTER_GHOST) == 0
+    for color in [rpg.scene.LIFE_GHOST, rpg.scene.MANA_GHOST, rpg.scene.GOLD_GHOST] { assert count(c, color) == 0 }
 }

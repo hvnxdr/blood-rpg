@@ -222,7 +222,7 @@ pub const TEXT: str = r##"
 @page crypt | The crypt | How a crypt is built | crypt
 <p>Each floor has up to {{rooms}} rooms joined by corridors, with at least one loop so there is usually another way round. You start in the only empty room. The stair is in the room that is the longest walk away.</p>
 <p>The map in the corner fills in as you explore. Tab turns it on and off. The blue mark is the stair, once you have seen it.</p>
-<p>Behind a wall or pillar, you show as a blue outline and monsters as red ones. A monster you have no line of sight to does not show at all.</p>
+<p>Behind a wall or pillar, you show as a blue outline and monsters as red ones. A monster you have no line of sight to does not show at all. Loot is outlined too: gold in yellow, life potions in pink, mana potions in blue and gear in the color of its [[loot|rarity]].</p>
 <p>Kill the [[warden|Warden]] and the stair opens. It leads to the next [[floors|floor]].</p>
 
 @page floors | The crypt | Floors, dying and saving | crypt
