@@ -1,19 +1,102 @@
-/// A simple player. Tests use it to prove a floor can be finished, and `--demo` lets you watch it.
+/// A stand-in for a person at the keyboard. Tests and `--simulate` use it to judge the game, and `--demo` lets
+/// you watch it. It takes time to react, aims a little off, loses its bearings after a jump and drinks late.
 namespace rpg.bot
 
-pub fn play(mut g: rpg.sim.Game) {
+/// Seconds between seeing something new and acting on it: the quickest and the slowest.
+const REACT_MIN: f32 = 0.2
+const REACT_MAX: f32 = 0.38
+/// Seconds to find the hero again after a jump or a step through the shadows.
+const LOST_MIN: f32 = 0.3
+const LOST_MAX: f32 = 0.55
+/// How far off a click can land, in tiles.
+const AIM_OFF: f32 = 0.35
+/// How often, in percent, a marked slam goes unseen and a good moment for a skill goes by.
+const MISS_SLAM: u64 = 15
+const MISS_SKILL: u64 = 30
+/// How long it takes to think of the skill again.
+const FORGET: f32 = 0.8
+/// The share of life at which a potion comes to mind: somewhere between these.
+const DRINK_LOW: f32 = 0.25
+const DRINK_HIGH: f32 = 0.55
+const STICK: f32 = 0.8
+
+pub struct Bot {
+    /// Reacts at once and never misses.
+    perfect: bool
+    rng: std.rand.Rng
+    /// The game's clock when it last looked. A new floor starts the clock again.
+    now: f32 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// What it has decided to do, and when its hands get there.
+    plan: Vec<rpg.sim.Command> = []
+    due: f32 = 0.0
+    fleeing: bool = false
+    /// The monster it is fighting. Going on with that takes no thought.
+    foe: u64 = 0
+    /// The sleeping monster it is walking to.
+    seek: u64 = 0
+    /// No decisions before this time.
+    lost: f32 = 0.0
+    /// The monster whose slam it did not see, and until when.
+    blind: u64 = 0
+    blind_until: f32 = 0.0
+    no_skill: f32 = 0.0
+    no_retreat: f32 = 0.0
+    drink_at: f32 = 0.5
+    drink_due: f32 = -1.0
+}
+
+pub fn Bot.new(seed: u64) -> Bot { Bot { perfect: false, rng: std.rand.seeded(seed + 7919) } }
+
+/// Faultless play, to see how much of a result is down to human limits.
+pub fn Bot.perfect(seed: u64) -> Bot { Bot { perfect: true, rng: std.rand.seeded(seed + 7919) } }
+
+priv fn Bot.delay(mut b: Bot, low: f32, high: f32) -> f32 { if b.perfect { 0.0 } else { b.rng.range_f32(low, high) } }
+
+/// True `percent` times in a hundred, for a person.
+priv fn Bot.slips(mut b: Bot, percent: u64) -> bool { !b.perfect && b.rng.below(100) < percent }
+
+/// Look at the game and act. Call once per step, before `Game.tick`.
+pub fn Bot.play(mut b: Bot, mut g: rpg.sim.Game) {
     if g.phase != .Playing { return }
-    let s = g.hero.stats()
-    if g.hero.points > 0 {
-        let k = g.hero.points % 5
-        let main: rpg.sim.Stat = match rpg.skills.main_path(g.hero.ranks) { .Might => .Strength, .Sorcery => .Energy, .Cunning => .Dexterity }
-        g.command(.Spend(if k < 2 { .Vitality } else if k < 4 { main } else if main == .Dexterity { .Strength } else { .Dexterity }))
+    if g.time < b.now || b.now == 0.0 {
+        b.plan.clear()
+        b.fleeing = false
+        b.foe = 0
+        b.seek = 0
+        b.due = 0.0
+        b.lost = 0.0
+        b.blind_until = 0.0
+        b.no_skill = 0.0
+        b.no_retreat = 0.0
+        b.drink_due = -1.0
+        b.x = g.hero.x
+        b.y = g.hero.y
     }
-    if g.hero.skill_points > 0 { learn(mut g) }
-    if wear_best(mut g) { return }
-    if g.hero.life < s.life * 0.5 && g.hero.heal <= 0.0 && g.hero.life_potions > 0 { g.command(.DrinkLife) }
-    if escape_slam(mut g) { return }
-    if g.hero.act != .Ready { return }
+    b.now = g.time
+    // Suddenly somewhere else, or just landed: whatever it had in mind no longer fits.
+    let moved = rpg.sim.dist(b.x, b.y, g.hero.x, g.hero.y) > 0.6
+    b.x = g.hero.x
+    b.y = g.hero.y
+    if moved || g.hero.act == .Leap {
+        b.plan.clear()
+        b.fleeing = false
+        b.lost = g.time + b.delay(LOST_MIN, LOST_MAX)
+    }
+    let s = g.hero.stats()
+    b.drink(mut g, s.life)
+    let mage = rpg.skills.main_path(g.hero.ranks) == .Sorcery
+    if mage && b.foe != 0 && g.hero.mana_potions > 0 && g.hero.mana < g.hero.cost(.Firebolt) { g.command(.DrinkMana) }
+    b.watch_slams(g)
+    if b.plan.len() > 0 {
+        if g.time < b.due || (g.hero.act != .Ready && !b.fleeing) { return }
+        for c in b.plan.clone() { g.command(c) }
+        b.plan.clear()
+        b.fleeing = false
+        return
+    }
+    if g.time < b.lost || g.hero.act != .Ready { return }
 
     // The nearest monster that has noticed us, else loot, else the nearest monster anywhere.
     let near: Option<rpg.sim.Monster> = .None
@@ -23,21 +106,41 @@ pub fn play(mut g: rpg.sim.Game) {
     for m in g.mons {
         if !m.alive() { continue }
         let d = rpg.sim.dist(g.hero.x, g.hero.y, m.x, m.y)
+        // Stay on the same one unless another is clearly closer.
+        if m.id == b.foe { d -= STICK }
         if m.mood != .Idle && d < near_d {
             near_d = d
             near = .Some(m)
         }
         let walk = g.to_hero.get(rpg.map.idx(rpg.map.cell(m.x), rpg.map.cell(m.y))) ?? 0
         if m.warden { walk += 500 }
+        // Two that are equally far away would otherwise pull back and forth for ever.
+        if m.id == b.seek { walk = -1 }
         if walk < any_d {
             any_d = walk
             any = .Some(m)
         }
     }
     if near is .Some(m) {
-        if !use_skill(mut g, m, near_d) { g.command(.Attack(m.id)) }
+        if mage && b.back_off(g, m) { return }
+        if b.use_skill(g, m, rpg.sim.dist(g.hero.x, g.hero.y, m.x, m.y)) { return }
+        if m.id == b.foe || b.perfect {
+            g.command(.Attack(m.id))
+        } else {
+            b.decide(g, [.Attack(m.id)])
+        }
+        b.foe = m.id
         return
     }
+    // Quiet at last: time for the hero sheet and the bag.
+    b.foe = 0
+    if g.hero.points > 0 {
+        let k = g.hero.points % 5
+        let main: rpg.sim.Stat = match rpg.skills.main_path(g.hero.ranks) { .Might => .Strength, .Sorcery => .Energy, .Cunning => .Dexterity }
+        g.command(.Spend(if k < 2 { .Vitality } else if k < 4 { main } else if main == .Dexterity { .Strength } else { .Dexterity }))
+    }
+    if g.hero.skill_points > 0 { learn(mut g) }
+    if wear_best(mut g) { return }
     // Finish fetching something before looking again, or two targets can pull back and forth for ever.
     if g.hero.goal is .Loot(id) && g.find_drop(id).is_some() { return }
     let loot: Option<u64> = .None
@@ -54,35 +157,80 @@ pub fn play(mut g: rpg.sim.Game) {
         g.command(.Loot(id))
         return
     }
-    if any is .Some(m) { g.command(.Attack(m.id)) } else { g.command(.Leave) }
+    if any is .Some(m) {
+        b.seek = m.id
+        g.command(.Attack(m.id))
+    } else {
+        g.command(.Leave)
+    }
 }
 
-/// Get out of a marked patch of floor. Waits a moment first, as a person would.
-priv fn escape_slam(mut g: rpg.sim.Game) -> bool {
+/// Do these things after a moment's thought.
+priv fn Bot.decide(mut b: Bot, g: rpg.sim.Game, plan: Vec<rpg.sim.Command>) {
+    b.plan = plan.clone()
+    b.due = g.time + b.delay(REACT_MIN, REACT_MAX)
+}
+
+/// Drink when life gets low, which a person notices late and never at quite the same point.
+priv fn Bot.drink(mut b: Bot, mut g: rpg.sim.Game, most: f32) {
+    if g.hero.life >= most * b.drink_at || g.hero.heal > 0.0 || g.hero.life_potions == 0 {
+        b.drink_due = -1.0
+        return
+    }
+    if b.drink_due < 0.0 { b.drink_due = g.time + b.delay(REACT_MIN, REACT_MAX) }
+    if g.time < b.drink_due { return }
+    g.command(.DrinkLife)
+    b.drink_due = -1.0
+    if !b.perfect { b.drink_at = b.rng.range_f32(DRINK_LOW, DRINK_HIGH) }
+}
+
+/// Plan a way out of a marked patch of floor, if it is seen.
+priv fn Bot.watch_slams(mut b: Bot, g: rpg.sim.Game) {
+    if b.fleeing || g.time < b.lost { return }
     let danger: Option<(f32, f32, f32)> = .None
     for m in g.mons {
-        if !m.heavy() || m.mood != .Windup || m.t < 0.3 { continue }
+        if !m.heavy() || m.mood != .Windup || (m.id == b.blind && g.time < b.blind_until) { continue }
         let s = m.slam()
-        if rpg.sim.dist(s.0, s.1, g.hero.x, g.hero.y) < s.2 + 0.2 { danger = .Some(s) }
+        if rpg.sim.dist(s.0, s.1, g.hero.x, g.hero.y) >= s.2 + 0.2 { continue }
+        if b.slips(MISS_SLAM) {
+            b.blind = m.id
+            b.blind_until = g.time + 1.0
+            continue
+        }
+        danger = .Some(s)
     }
-    let .Some(s) = danger else { return false }
-    // Of eight ways out, take the clear one that ends furthest from the middle.
+    let .Some(s) = danger else { return }
+    let to = way_out(g, s.0, s.1, 2.2)
+    b.decide(g, [if g.hero.dodge_wait <= 0.0 { .Dodge { x: to.0, y: to.1 } } else { .MoveTo { x: to.0, y: to.1 } }])
+    b.fleeing = true
+}
+
+/// A caster gives ground when something slower gets close, then turns and throws again.
+priv fn Bot.back_off(mut b: Bot, g: rpg.sim.Game, m: rpg.sim.Monster) -> bool {
+    if g.time < b.no_retreat || rpg.sim.dist(g.hero.x, g.hero.y, m.x, m.y) > 1.7 || m.kind == .Archer { return false }
+    let to = way_out(g, m.x, m.y, 2.4)
+    if rpg.sim.dist(to.0, to.1, m.x, m.y) < 2.6 { return false }
+    b.decide(g, [if g.hero.dodge_wait <= 0.0 { .Dodge { x: to.0, y: to.1 } } else { .MoveTo { x: to.0, y: to.1 } }])
+    b.lost = b.due + 0.5
+    b.no_retreat = g.time + 2.0
+    true
+}
+
+/// Of eight ways to go, the clear one that ends furthest from a point.
+priv fn way_out(g: rpg.sim.Game, from_x: f32, from_y: f32, far: f32) -> (f32, f32) {
     let best: f32 = -1.0
-    let to_x = g.hero.x
-    let to_y = g.hero.y
+    let to = (g.hero.x, g.hero.y)
     for i in 0..8u64 {
         let a = i.to_f32() * 0.7854
-        let x = g.hero.x + a.cos() * 2.2
-        let y = g.hero.y + a.sin() * 2.2
-        let d = rpg.sim.dist(s.0, s.1, x, y)
+        let x = g.hero.x + a.cos() * far
+        let y = g.hero.y + a.sin() * far
+        let d = rpg.sim.dist(from_x, from_y, x, y)
         if d > best && g.level.clear_line(g.hero.x, g.hero.y, x, y, 0.26) {
             best = d
-            to_x = x
-            to_y = y
+            to = (x, y)
         }
     }
-    if g.hero.dodge_wait <= 0.0 { g.command(.Dodge { x: to_x, y: to_y }) } else { g.command(.MoveTo { x: to_x, y: to_y }) }
-    true
+    to
 }
 
 /// True for a piece worth more than what is worn in its place.
@@ -122,9 +270,9 @@ priv fn learn(mut g: rpg.sim.Game) {
     }
 }
 
-/// Use the first skill that suits the moment on the nearest monster. True if one was used.
-priv fn use_skill(mut g: rpg.sim.Game, m: rpg.sim.Monster, d: f32) -> bool {
-    if !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.1) { return false }
+/// Use the first skill that suits the moment on the nearest monster. True if one was chosen.
+priv fn Bot.use_skill(mut b: Bot, g: rpg.sim.Game, m: rpg.sim.Monster, d: f32) -> bool {
+    if g.time < b.no_skill || !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.1) { return false }
     let close: u64 = 0
     let around: u64 = 0
     for o in g.mons {
@@ -145,8 +293,17 @@ priv fn use_skill(mut g: rpg.sim.Game, m: rpg.sim.Monster, d: f32) -> bool {
             .Firebolt => d < 7.0 && (mage || d > 1.6),
         }
         if !good || !g.hero.can_use(s) { continue }
-        g.command(.Pick(s))
-        g.command(.Cast { x: m.x, y: m.y })
+        if b.slips(MISS_SKILL) {
+            b.no_skill = g.time + FORGET
+            return false
+        }
+        // Throwing the same spell again takes no thought. The aim is always a little off.
+        let off = if b.perfect { 0.0 } else { AIM_OFF }
+        let x = m.x + b.rng.range_f32(-1.0, 1.0) * off
+        let y = m.y + b.rng.range_f32(-1.0, 1.0) * off
+        b.decide(g, [.Pick(s), .Cast { x, y }])
+        if m.id == b.foe && g.hero.picked == s && rpg.skills.spec(s).wait == 0.0 { b.due = g.time }
+        b.foe = m.id
         return true
     }
     false

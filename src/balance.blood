@@ -5,26 +5,27 @@ namespace rpg.balance
 const DEEPEST: i64 = 8
 
 /// Let the bot play until the floor ends.
-pub fn play_floor(mut g: rpg.sim.Game) {
-    for i in 0..54_000u64 {
+pub fn play_floor(mut b: rpg.bot.Bot, mut g: rpg.sim.Game) {
+    for _ in 0..54_000u64 {
         if g.phase != .Playing { break }
-        if i % 6 == 0 { rpg.bot.play(mut g) }
+        b.play(mut g)
         g.tick()
         g.cues.clear()
     }
 }
 
 /// Heroes `first .. first + heroes`. Each plays until death or the deepest floor.
-pub fn report(first: u64, heroes: u64, start: rpg.skills.Start) -> str {
+pub fn report(first: u64, heroes: u64, start: rpg.skills.Start, perfect: bool) -> str {
     let out = "seed floor result time level kills left damage armor crit life potions gold\n"
     let tried: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
     let cleared: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
     for seed in first..first + heroes {
         let g = rpg.sim.Game.load(rpg.save.fresh(seed, start))
+        let b = if perfect { rpg.bot.Bot.perfect(seed) } else { rpg.bot.Bot.new(seed) }
         while true {
             let began = g.time
             tried[g.floor.to_u64()] += 1
-            play_floor(mut g)
+            play_floor(mut b, mut g)
             let left: u64 = 0
             for m in g.mons {
                 if m.alive() { left += 1 }

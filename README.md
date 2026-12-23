@@ -49,6 +49,7 @@ blood test --release              # rules, input and drawing
 ./build/blood-rpg --demo          # watch the bot play
 ./build/blood-rpg --simulate 100  # let the bot play 100 heroes and print how far they got
 ./build/blood-rpg --as rogue --simulate 100  # the same with another start
+./build/blood-rpg --perfect --simulate 100  # the same without human delays, slips and bad aim
 ./build/blood-rpg --shot a.bmp 30 # save a picture 30 seconds into a bot game
 ```
 

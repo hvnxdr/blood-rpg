@@ -5,6 +5,7 @@ const USAGE: str = "usage: blood-rpg [--mute]           carry on with your saved
        blood-rpg --demo             watch the bot play, without loading or saving
        blood-rpg --guide [FILE]     open the guide in your browser, or save it to FILE
        blood-rpg --simulate N       let the bot play N heroes and print how far they got
+                                    (--perfect plays without human slips and delays)
        blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
                                     (--bag, --sheet, --skills, --menu and --choose open those)
        --as warrior|sorcerer|rogue  the kind of hero to use when a new one is made
@@ -19,6 +20,7 @@ struct Options {
     guide: bool = false
     guide_to: str = ""
     simulate: u64 = 0
+    perfect: bool = false
     shot: str = ""
     secs: u64 = 0
     bag: bool = false
@@ -74,6 +76,8 @@ priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
             i += 1
             o.seed = number(args, i)?
             o.chosen = true
+        } else if a == "--perfect" {
+            o.perfect = true
         } else if a == "--simulate" {
             i += 1
             o.simulate = number(args, i)?
@@ -101,7 +105,7 @@ pub fn main() -> u8 {
         }
         if o.guide { return provide { rpg.sdl.Sdl } { guide(o.guide_to) } }
         if o.simulate > 0 {
-            let sent = try std.sys.Stdio.write_out(rpg.balance.report(if o.chosen { o.seed } else { 0 }, o.simulate, o.start ?? .Sorcerer))
+            let sent = try std.sys.Stdio.write_out(rpg.balance.report(if o.chosen { o.seed } else { 0 }, o.simulate, o.start ?? .Sorcerer, o.perfect))
             return if sent.is_ok() { 0 } else { 1 }
         }
         if o.shot.len() > 0 { return shot(o) }

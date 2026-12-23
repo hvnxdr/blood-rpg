@@ -25,9 +25,10 @@ test "the border of the map is always solid" {
 /// Play a floor with the bot. Returns the finished game.
 fn play_out(seed: u64) -> rpg.sim.Game {
     let g = rpg.sim.Game.new(seed)
-    for i in 0..54_000u64 {
+    let b = rpg.bot.Bot.new(seed)
+    for _ in 0..54_000u64 {
         if g.phase != .Playing { break }
-        if i % 6 == 0 { rpg.bot.play(mut g) }
+        b.play(mut g)
         g.tick()
         g.cues.clear()
         assert g.level.is_open(rpg.map.cell(g.hero.x), rpg.map.cell(g.hero.y))
@@ -362,8 +363,9 @@ test "potions past the limit stay on the floor" {
 test "the bot can go several floors down without getting stuck" {
     for seed in [78u64, 95u64, 17u64] {
         let g = rpg.sim.Game.new(seed)
+        let b = rpg.bot.Bot.new(seed)
         for _ in 0..3 {
-            rpg.balance.play_floor(mut g)
+            rpg.balance.play_floor(mut b, mut g)
             assert g.phase != .Playing
             if g.phase == .Dead { break }
             g = rpg.sim.Game.load(g.next_floor())
@@ -525,5 +527,31 @@ test "every starting hero is given as much as the others" {
         let k = rpg.skills.kit(rpg.skills.start_at(i))
         assert k.strength + k.dexterity + k.vitality + k.energy == 45 && k.gear.len() == 2
         assert rpg.skills.spec(k.skill).needs == 0
+    }
+}
+
+/// Seconds until the bot does something about a monster that has just noticed the hero.
+fn reaction(move start: rpg.bot.Bot) -> f32 {
+    let b = move start
+    let g = rpg.sim.Game.new(3)
+    let m = g.mons[0]
+    g.mons.clear()
+    m.x = g.hero.x + 0.8
+    m.y = g.hero.y
+    m.mood = .Chase
+    g.mons.push(m)
+    while g.time < 2.0 {
+        b.play(mut g)
+        if g.hero.goal != .None || g.hero.act != .Ready { break }
+        g.tick()
+    }
+    g.time
+}
+
+test "the bot needs time to react, unless it plays perfectly" {
+    for seed in 0..20u64 {
+        assert reaction(move rpg.bot.Bot.perfect(seed)) < 0.05
+        let t = reaction(move rpg.bot.Bot.new(seed))
+        assert t >= 0.19 && t < 0.9
     }
 }

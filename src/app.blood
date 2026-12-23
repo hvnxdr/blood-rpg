@@ -38,6 +38,7 @@ pub struct App {
     pub saved: bool = false
     pub quit: bool = false
     pub bot: bool = false
+    player: rpg.bot.Bot = rpg.bot.Bot.new(0)
     pub bag_open: bool = false
     pub sheet_open: bool = false
     pub skills_open: bool = false
@@ -366,7 +367,7 @@ pub fn App.tick(mut a: App) {
     if a.choosing { a.time += rpg.sim.DT }
     if a.paused || a.choosing { return }
     a.time += rpg.sim.DT
-    if a.bot && a.ticks % 6 == 0 { rpg.bot.play(mut a.game) }
+    if a.bot && a.fx.freeze <= 0.0 { a.player.play(mut a.game) }
     a.hold()
     if a.fx.freeze > 0.0 {
         // A split second of stillness gives a heavy hit its weight. Clicks still count.
