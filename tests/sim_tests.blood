@@ -85,7 +85,7 @@ test "a bolt costs mana and is refused without it" {
     let g = rpg.sim.Game.new(4)
     let full = g.hero.mana
     g.command(.Cast { x: g.hero.x + 1.0, y: g.hero.y })
-    assert g.hero.mana == full - rpg.sim.BOLT_COST
+    assert g.hero.mana == full - rpg.skills.spec(.Firebolt).cost
     for _ in 0..40 { g.tick() }
     g.hero.mana = 0.0
     g.command(.Cast { x: g.hero.x + 1.0, y: g.hero.y })
@@ -368,5 +368,162 @@ test "the bot can go several floors down without getting stuck" {
             if g.phase == .Dead { break }
             g = rpg.sim.Game.load(g.next_floor())
         }
+    }
+}
+
+/// A quiet floor with a hero who knows one skill, and brutes that only stand there.
+fn drill(skill: rpg.skills.Skill, at: Vec<(f32, f32)>) -> rpg.sim.Game {
+    let g = rpg.sim.Game.new(3)
+    g.mons.clear()
+    // Plenty of room, whatever the map.
+    for o in mut g.level.open { o = true }
+    g.hero.x = 30.5
+    g.hero.y = 30.5
+    g.hero.ranks[rpg.skills.index(skill)] = 1
+    g.command(.Pick(skill))
+    for i in 0..at.len() {
+        g.mons.push(rpg.sim.Monster { id: 800 + i, kind: .Skeleton, x: 30.5 + at[i].0, y: 30.5 + at[i].1, life: 900.0, max_life: 900.0, power: 0.01, mood: .Stagger, stun: 99.0 })
+    }
+    g
+}
+
+fn cast(mut g: rpg.sim.Game, dx: f32, dy: f32) {
+    g.command(.Cast { x: g.hero.x + dx, y: g.hero.y + dy })
+    wait(mut g, 1)
+    while g.hero.act != .Ready { g.tick() }
+}
+
+fn hurt(g: rpg.sim.Game, i: u64) -> bool { g.mons[i].life < g.mons[i].max_life }
+
+test "leap crosses the room, cannot be hurt, and slams where it lands" {
+    let g = drill(.Leap, [(3.5, 0.0), (-1.0, 0.0)])
+    let life = g.hero.life
+    g.bolts.push(rpg.sim.Bolt { x: 31.5, y: 30.5, vx: -6.5, vy: 0.0, dmg: 50, ttl: 1.0, from_hero: false })
+    cast(mut g, 3.0, 0.0)
+    assert (g.hero.x - 33.5).abs() < 0.2 && g.hero.life == life
+    assert hurt(g, 0) && !hurt(g, 1)
+    // It needs a rest, and says so without taking mana.
+    let mana = g.hero.mana
+    g.command(.Cast { x: 40.0, y: 30.5 })
+    assert g.hero.act == .Ready && g.hero.mana == mana
+}
+
+test "a leap never ends inside a wall" {
+    for seed in 0..12 {
+        let g = rpg.sim.Game.load(rpg.save.fresh(seed, .Warrior))
+        g.mons.clear()
+        for i in 0..24u64 {
+            let a = i.to_f32() * 2.4
+            g.hero.mana = 90.0
+            for w in mut g.hero.waits { w = 0.0 }
+            cast(mut g, a.cos() * 6.0, a.sin() * 6.0)
+            assert g.level.fits(g.hero.x, g.hero.y, 0.2)
+        }
+    }
+}
+
+test "a war cry staggers everyone near and softens blows" {
+    let g = drill(.WarCry, [(1.0, 0.0), (-2.0, 1.0), (6.0, 0.0)])
+    for m in mut g.mons { m.mood = .Recover }
+    cast(mut g, 1.0, 0.0)
+    assert g.mons[0].mood == .Stagger && g.mons[1].mood == .Stagger && g.mons[2].mood != .Stagger
+    let plain = duel(.Brute, 1.0)
+    let brave = duel(.Brute, 1.0)
+    brave.hero.guard = 9.0
+    plain.hero.life = 60.0
+    brave.hero.life = 60.0
+    wait(mut plain, 60)
+    wait(mut brave, 60)
+    assert plain.hero.life < brave.hero.life && brave.hero.life < 60.0
+}
+
+test "frost nova freezes everyone near for a while" {
+    let g = drill(.FrostNova, [(1.0, 0.0), (0.0, -2.0), (5.0, 0.0)])
+    for m in mut g.mons { m.mood = .Chase }
+    cast(mut g, 1.0, 0.0)
+    assert g.mons[0].chill > 0.0 && g.mons[1].chill > 0.0 && g.mons[2].chill == 0.0
+    wait(mut g, 20)
+    let x = g.mons[1].x
+    let y = g.mons[1].y
+    wait(mut g, 20)
+    assert g.mons[1].x == x && g.mons[1].y == y
+    wait(mut g, 120)
+    assert g.mons[1].chill == 0.0 && (g.mons[1].x != x || g.mons[1].y != y)
+}
+
+test "lightning jumps along a line of enemies but not across a gap" {
+    let g = drill(.Lightning, [(3.0, 0.0), (5.0, 0.0), (7.5, 0.0), (-5.0, 0.0)])
+    cast(mut g, 3.0, 0.0)
+    assert hurt(g, 0) && hurt(g, 1) && hurt(g, 2) && !hurt(g, 3)
+    let empty = drill(.Lightning, [(-5.0, 0.0)])
+    let mana = empty.hero.mana
+    empty.command(.Cast { x: 36.0, y: 30.5 })
+    assert empty.hero.act == .Ready && empty.hero.mana == mana
+}
+
+test "shadow step lands behind the target and the next hit is critical" {
+    let g = drill(.ShadowStep, [(4.0, 0.0)])
+    g.mons[0].face = 3.1416
+    cast(mut g, 4.0, 0.0)
+    assert g.hero.x > g.mons[0].x && g.hero.mark > 0.0
+    g.cues.clear()
+    g.command(.Attack(800))
+    let crit = false
+    for _ in 0..40 {
+        g.tick()
+        for c in g.cues { if c.kind == .Crit { crit = true } }
+    }
+    assert crit && g.hero.mark == 0.0
+}
+
+test "a trap waits, blows up under a monster, and only three can lie at once" {
+    let g = drill(.FireTrap, [(9.0, 0.0)])
+    for i in 0..4u64 {
+        g.hero.mana = 60.0
+        for w in mut g.hero.waits { w = 0.0 }
+        cast(mut g, 2.0, i.to_f32() - 1.5)
+    }
+    assert g.traps.len() == rpg.skills.TRAPS
+    wait(mut g, 60)
+    assert g.traps.len() == rpg.skills.TRAPS && !hurt(g, 0)
+    g.mons[0].x = g.traps[0].x
+    g.mons[0].y = g.traps[0].y
+    wait(mut g, 2)
+    assert hurt(g, 0) && g.traps.len() < rpg.skills.TRAPS
+}
+
+test "skill points come with levels, and later skills need points in their path" {
+    let g = rpg.sim.Game.load(rpg.save.fresh(3, .Warrior))
+    g.command(.Learn(.Leap))
+    assert g.hero.rank(.Leap) == 1
+    g.hero.skill_points = 4
+    g.command(.Learn(.WarCry))
+    assert g.hero.rank(.WarCry) == 0
+    g.command(.Learn(.Leap))
+    g.command(.Learn(.Leap))
+    g.command(.Learn(.WarCry))
+    g.command(.Learn(.ShadowStep))
+    assert g.hero.rank(.WarCry) == 1 && g.hero.rank(.ShadowStep) == 1 && g.hero.skill_points == 0
+    let n = rpg.sim.Game.load(g.next_floor())
+    assert n.hero.rank(.Leap) == 3 && n.hero.picked == .Leap
+}
+
+test "titles follow the points" {
+    let names: [str; 7] = ["Warrior", "Sorcerer", "Rogue", "Battlemage", "Duelist", "Trickster", "Wanderer"]
+    let spent: [(i64, i64, i64); 7] = [(9, 4, 0), (0, 5, 2), (1, 0, 3), (4, 2, 1), (5, 0, 5), (0, 3, 6), (4, 3, 2)]
+    for i in 0..7u64 {
+        let r = rpg.save.no_ranks()
+        r[rpg.skills.index(.Leap)] = spent[i].0
+        r[rpg.skills.index(.Firebolt)] = spent[i].1
+        r[rpg.skills.index(.ShadowStep)] = spent[i].2
+        assert rpg.skills.title(r) == names[i]
+    }
+}
+
+test "every starting hero is given as much as the others" {
+    for i in 0..rpg.skills.STARTS {
+        let k = rpg.skills.kit(rpg.skills.start_at(i))
+        assert k.strength + k.dexterity + k.vitality + k.energy == 45 && k.gear.len() == 2
+        assert rpg.skills.spec(k.skill).needs == 0
     }
 }

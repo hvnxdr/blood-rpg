@@ -91,7 +91,7 @@ pub fn rarity_color(r: rpg.items.Rarity) -> u32 {
 }
 
 pub fn outfit(h: rpg.sim.Hero) -> rpg.figure.Outfit {
-    let o = rpg.figure.Outfit {}
+    let o = rpg.figure.Outfit { path: if h.ranks.len() > 0 { rpg.skills.main_path(h.ranks) } else { .Might } }
     for w in h.worn {
         if w is .Some(it) {
             match it.slot {
@@ -153,6 +153,7 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
         c.ellipse(p.0, p.1, (t.r * 30.0).to_i64(), (t.r * 15.0).to_i64(), 0x4a0808, 170u32)
     }
     s.draw_exit(mut c, g, cam, time)
+    for q in g.traps { s.draw_trap(mut c, q, cam, time) }
     for m in g.mons {
         if m.heavy() && m.mood == .Windup && g.can_see(m.x, m.y) { s.draw_danger(mut c, m, cam) }
     }
@@ -201,6 +202,13 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
         c.tri(a.0, a.1, b.1, 0xfff4e0, a.2)
         c.tri(a.0, b.1, b.0, 0xfff4e0, a.2)
     }
+    for r in f.rings {
+        let part = r.t / rpg.fx.RING_TIME
+        let p = cam.at(r.x, r.y, 0.05)
+        let rx = (r.r * 33.9 * (1.0 - (1.0 - part) * (1.0 - part))).to_i64()
+        if rx > 3 { c.ring(p.0, p.1, rx, rx / 2, r.color, (240.0 * (1.0 - part)).to_u32()) }
+    }
+    for a in f.arcs { draw_arc(mut c, a, cam) }
     for m in g.mons {
         if m.stunned() && g.can_see(m.x, m.y) { draw_stars(mut c, m, cam, time) }
     }
@@ -362,6 +370,40 @@ priv fn Scene.draw_danger(mut s: Scene, mut c: rpg.gfx.Canvas, m: rpg.sim.Monste
     s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32(), radius: a.2 * 52.0, r: 0.5 + part * 0.7, g: 0.12, b: 0.08 })
 }
 
+/// A smouldering rune. It lights up once it is armed.
+priv fn Scene.draw_trap(mut s: Scene, mut c: rpg.gfx.Canvas, q: rpg.sim.Trap, cam: Camera, time: f32) {
+    let p = cam.at(q.x, q.y, 0.0)
+    let armed = q.t > rpg.skills.TRAP_ARM
+    let beat = 0.75 + (time * 6.0 + q.x).sin() * 0.25
+    c.ellipse(p.0, p.1, 13, 6, 0x301008, 200u32)
+    c.ring(p.0, p.1, 13, 6, if armed { 0xff8030 } else { 0x804020 }, 230u32)
+    c.rect(p.0 - 5, p.1, 11, 1, 0xffb060)
+    c.rect(p.0, p.1 - 3, 1, 7, 0xffb060)
+    if armed { s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32(), radius: 60.0, r: 1.2 * beat, g: 0.5 * beat, b: 0.15 }) }
+}
+
+/// A jagged line from one place to the other, thinning as it fades.
+priv fn draw_arc(mut c: rpg.gfx.Canvas, a: rpg.fx.Arc, cam: Camera) {
+    let from = cam.at(a.x, a.y, 0.6)
+    let to = cam.at(a.tx, a.ty, 0.6)
+    let steps = std.num.max((to.0 - from.0).abs(), (to.1 - from.1).abs())
+    if steps < 1 { return }
+    let k = ((1.0 - a.t / rpg.fx.ARC_TIME) * 256.0).to_u32()
+    let salt = (a.t * 30.0).to_u64()
+    for i in 0..steps {
+        // Bends every nine pixels, and never at the two ends.
+        let one = rpg.tiles.noise(i / 9, steps, salt) * 14.0 - 7.0
+        let two = rpg.tiles.noise(i / 9 + 1, steps, salt) * 14.0 - 7.0
+        let part = (i % 9).to_f32() / 9.0
+        let calm = std.f32.min(std.num.min(i, steps - i).to_f32() / 12.0, 1.0)
+        let off = ((one + (two - one) * part) * calm).to_i64()
+        let x = from.0 + (to.0 - from.0) * i / steps
+        let y = from.1 + (to.1 - from.1) * i / steps + off
+        c.shade(x - 1, y - 1, 3, 4, a.color, k / 2)
+        c.shade(x, y, 1, 2, 0xffffff, k)
+    }
+}
+
 /// Stars circling the head of a stunned monster.
 priv fn draw_stars(mut c: rpg.gfx.Canvas, m: rpg.sim.Monster, cam: Camera, time: f32) {
     let p = cam.at(m.x, m.y, 1.25 * m.size())
@@ -434,29 +476,37 @@ priv fn Scene.draw_monster(mut s: Scene, mut c: rpg.gfx.Canvas, m: rpg.sim.Monst
     // Monsters glow hotter as a blow gets closer.
     let anger: f32 = if m.mood == .Windup { std.f32.min(m.t / rpg.sim.breed(m.kind).windup, 1.0) } else { 0.0 }
     let tint: u32 = if m.flash > 0.0 { 0xffffff } else if dead { 0x100808 } else { 0xff7020 }
-    let k: u32 = if m.flash > 0.0 { 170 } else if dead { 90 } else { (anger * 110.0).to_u32() }
+    if m.chill > 0.0 && m.flash <= 0.0 { tint = 0x90d8ff }
+    let k: u32 = if m.chill > 0.0 && m.flash <= 0.0 { 150 } else if m.flash > 0.0 { 170 } else if dead { 90 } else { (anger * 110.0).to_u32() }
     s.fig.draw(mut c, p.0, p.1, tint, k, if m.id == hover && !dead { 0xff6040 } else { 0x0c0808 })
     if !dead { s.trace(p.0, p.1, if m.id == hover { HOVER_GHOST } else { MONSTER_GHOST }) }
 }
 
 priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, time: f32) {
     let h = g.hero
-    let p = cam.at(h.x, h.y, 0.0)
     let dead = g.phase == .Dead
-    if !dead { c.ellipse(p.0, p.1, 13, 6, 0, 140u32) }
     let along = h.act_t / h.act_len
+    let leaping = !dead && h.act == .Leap
+    let floor = cam.at(h.x, h.y, 0.0)
+    let p = if leaping { cam.at(h.x, h.y, (std.f32.min(along, 1.0) * 3.14).sin() * 1.1) } else { floor }
+    if !dead { c.ellipse(floor.0, floor.1, 13, 6, 0, 140u32) }
+    if !dead && h.guard > 0.0 {
+        let beat = 170.0 + (time * 8.0).sin() * 50.0
+        c.ring(floor.0, floor.1, 18, 9, 0xffb040, (beat * std.f32.min(h.guard, 1.0)).to_u32())
+    }
     let dodging = !dead && h.act == .Dodge
     // Topple when dead; lean hard into a dodge.
     let tilt = if dead { std.f32.min(h.act_t * 4.0, 1.5) } else if dodging { (along * 3.14).sin() * -0.75 } else if !dead && h.act == .Swing && h.blow == rpg.sim.FINISHER { chop_lean(along) } else { 0.0 }
     s.fig.begin(h.face, 1.08, tilt)
     let q = rpg.figure.Pose {
         walk: if dodging { h.walk + along * 0.5 } else { h.walk }, moving: h.moving || dodging, time,
-        strike: if !dead && h.act == .Swing { along } else { -1.0 },
+        strike: if leaping { along * 0.55 } else if !dead && h.act == .Swing { along } else { -1.0 },
+        glow: skill_color(h.act_skill),
         cast: if !dead && h.act == .Cast { along } else { -1.0 },
         // An axe swings level both ways before its heavy chop.
-        blow: if h.blow < rpg.sim.FINISHER && outfit(h).axe { if h.blow == 0 { 1 } else { rpg.figure.BACKHAND } } else { h.blow },
+        blow: if leaping { rpg.sim.FINISHER } else if h.blow < rpg.sim.FINISHER && outfit(h).axe { if h.blow == 0 { 1 } else { rpg.figure.BACKHAND } } else { h.blow },
     }
-    if q.strike > 0.4 && q.strike < 0.8 {
+    if !leaping && q.strike > 0.4 && q.strike < 0.8 {
         // Look back along the swing and leave a streak at each step.
         let big = h.blow == rpg.sim.FINISHER
         let wear = outfit(h)
@@ -471,9 +521,22 @@ priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, ca
         }
     }
     rpg.figure.hero(mut s.fig, q, outfit(h))
-    let tint: u32 = if dodging { 0xa0d8ff } else { 0xff2020 }
-    s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
+    let marked = !dead && h.mark > 0.0
+    let tint: u32 = if dodging { 0xa0d8ff } else if h.flash > 0.0 { 0xff2020 } else { 0x8050f0 }
+    s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else if marked { 80 } else { 0 }, if marked { 0xa070ff } else { 0x0c0808 })
     if !dead { s.trace(p.0, p.1, HERO_GHOST) }
+}
+
+pub fn skill_color(s: rpg.skills.Skill) -> u32 {
+    match s {
+        .Leap => 0xffd890,
+        .WarCry => 0xffb040,
+        .Firebolt => 0xff6030,
+        .FrostNova => 0xa0e0ff,
+        .Lightning => 0xc0d8ff,
+        .ShadowStep => 0xa070ff,
+        .FireTrap => 0xff9040,
+    }
 }
 
 /// Lean back to load the heavy blow, then throw the body into it.

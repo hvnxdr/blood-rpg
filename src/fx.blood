@@ -19,7 +19,20 @@ pub struct Floater { pub x: f32, pub y: f32, pub z: f32, pub t: f32, pub text: s
 @derive(Copy)
 pub struct Stain { pub x: f32, pub y: f32, pub r: f32 }
 
+/// A ring spreading over the floor.
+@derive(Copy)
+pub struct Ring { pub x: f32, pub y: f32, pub r: f32, pub t: f32 = 0.0, pub color: u32 }
+
+/// A flash of lightning, or the streak of a Shadow Step, between two places.
+@derive(Copy)
+pub struct Arc { pub x: f32, pub y: f32, pub tx: f32, pub ty: f32, pub t: f32 = 0.0, pub color: u32 }
+
+pub const RING_TIME: f32 = 0.4
+pub const ARC_TIME: f32 = 0.22
+
 pub struct Fx {
+    pub rings: Vec<Ring> = []
+    pub arcs: Vec<Arc> = []
     pub parts: Vec<Particle> = []
     pub floats: Vec<Floater> = []
     pub stains: Vec<Stain> = []
@@ -121,6 +134,36 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
                 })
             }
         },
+        .Leap => f.burst(x, y, 8, 1.4, 0x9a8c78, false),
+        .Land => {
+            f.burst(x, y, 30, 3.4, 0x9a8c78, false)
+            f.rings.push(Ring { x, y, r: rpg.skills.LEAP_RADIUS, color: 0xffd890 })
+            f.shake = std.f32.max(f.shake, 0.28)
+        },
+        .Cry => {
+            f.rings.push(Ring { x, y, r: rpg.skills.CRY_RADIUS, color: 0xffb040 })
+            f.shake = std.f32.max(f.shake, 0.18)
+        },
+        .Nova => {
+            f.burst(x, y, 50, 4.5, 0xa0e0ff, true)
+            f.rings.push(Ring { x, y, r: rpg.skills.NOVA_RADIUS, color: 0xa0e0ff })
+        },
+        .Zap => {
+            f.arcs.push(Arc { x, y, tx: c.tx, ty: c.ty, color: 0xc0d8ff })
+            f.burst(c.tx, c.ty, 10, 2.4, 0xc0d8ff, true)
+        },
+        .Blink => {
+            f.arcs.push(Arc { x, y, tx: c.tx, ty: c.ty, color: 0x9060ff })
+            f.burst(x, y, 24, 1.8, 0x7040c0, true)
+            f.burst(c.tx, c.ty, 24, 1.8, 0x7040c0, true)
+        },
+        .TrapSet => f.burst(x, y, 6, 1.0, 0xff8030, true),
+        .Boom => {
+            f.burst(x, y, 70, 4.2, 0xff8030, true)
+            f.rings.push(Ring { x, y, r: rpg.skills.TRAP_RADIUS, color: 0xff9040 })
+            f.shake = std.f32.max(f.shake, 0.3)
+        },
+        .Learn => f.burst(x, y, 30, 2.4, 0xffd860, true),
         .Evade => f.float(x, y, "Dodged", 0xa0d8ff, false),
         .Gold => f.float(x, y, "+${c.n} gold", 0xffd860, false),
         .Wake => if c.n == 1 { f.say("The Crypt Warden wakes") } else {},
@@ -128,6 +171,7 @@ pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
             1 => f.say("The Warden still guards the stair"),
             2 => f.say("Your bag is full"),
             3 => f.say("You cannot carry more of these"),
+            4 => f.say("Point at an enemy"),
             _ => {},
         },
         .Died => {
@@ -151,6 +195,10 @@ pub fn Fx.trail(mut f: Fx, x: f32, y: f32) {
 pub fn Fx.tick(mut f: Fx, dt: f32) {
     f.shake = std.f32.max(0.0, f.shake - dt)
     f.notice_t = std.f32.max(0.0, f.notice_t - dt)
+    for r in mut f.rings { r.t += dt }
+    f.rings.retain { r => r.t < RING_TIME }
+    for a in mut f.arcs { a.t += dt }
+    f.arcs.retain { a => a.t < ARC_TIME }
     for p in mut f.parts {
         p.ttl -= dt
         p.vz -= (if p.glow { 2.0 } else { 9.0 }) * dt

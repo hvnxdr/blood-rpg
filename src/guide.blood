@@ -154,8 +154,44 @@ pub fn facts() -> Vec<Fact> {
     add(mut out, "crit_times", "${rpg.sim.CRIT_TIMES}")
     add(mut out, "start_crit", "${me.crit}%")
     add(mut out, "sword_crit", "${rpg.sim.SWORD_CRIT}%")
-    add(mut out, "bolt_cost", num(rpg.sim.BOLT_COST))
     add(mut out, "bolt_dmg", span(me.spell_min, me.spell_max))
+    add(mut out, "ranks_most", "${rpg.skills.MOST_RANKS}")
+    add(mut out, "per_rank", "${rpg.skills.PER_RANK}%")
+    add(mut out, "cost_per_rank", "${rpg.skills.COST_PER_RANK.to_i64()}%")
+    add(mut out, "leap_dmg", "${rpg.skills.LEAP_FIFTHS * 20}%")
+    add(mut out, "leap_range", num(rpg.skills.LEAP_RANGE))
+    add(mut out, "leap_radius", num(rpg.skills.LEAP_RADIUS))
+    add(mut out, "cry_radius", num(rpg.skills.CRY_RADIUS))
+    add(mut out, "cry_guard", percent(rpg.skills.CRY_GUARD))
+    add(mut out, "cry_time", num(rpg.skills.CRY_TIME))
+    add(mut out, "cry_time_rank", num(rpg.skills.CRY_TIME_RANK))
+    add(mut out, "nova_radius", num(rpg.skills.NOVA_RADIUS))
+    add(mut out, "nova_dmg", "${rpg.skills.NOVA_PERCENT}%")
+    add(mut out, "nova_time", num(rpg.skills.NOVA_TIME))
+    add(mut out, "nova_time_rank", num(rpg.skills.NOVA_TIME_RANK))
+    add(mut out, "nova_heavy", percent(rpg.skills.NOVA_HEAVY))
+    add(mut out, "zap_range", num(rpg.skills.ZAP_RANGE))
+    add(mut out, "zap_jump", num(rpg.skills.ZAP_JUMP))
+    add(mut out, "zap_dmg", "${rpg.skills.ZAP_PERCENT}%")
+    add(mut out, "zap_keep", "${rpg.skills.ZAP_KEEP}%")
+    add(mut out, "zap_first", "${rpg.skills.zap_targets(1)}")
+    add(mut out, "zap_last", "${rpg.skills.zap_targets(rpg.skills.MOST_RANKS)}")
+    add(mut out, "step_range", num(rpg.skills.STEP_RANGE))
+    add(mut out, "step_time", num(rpg.skills.STEP_TIME))
+    add(mut out, "step_dmg", "${rpg.skills.STEP_PERCENT}%")
+    add(mut out, "trap_range", num(rpg.skills.TRAP_RANGE))
+    add(mut out, "trap_radius", num(rpg.skills.TRAP_RADIUS))
+    add(mut out, "trap_dmg", "${rpg.skills.TRAP_FIFTHS * 20}%")
+    add(mut out, "trap_arm", num(rpg.skills.TRAP_ARM))
+    add(mut out, "trap_last", num(rpg.skills.TRAP_LAST))
+    add(mut out, "traps", "${rpg.skills.TRAPS}")
+    add(mut out, "skill_keys", "1 to ${rpg.skills.SKILLS}")
+    add(mut out, "table_skills", skill_table())
+    add(mut out, "table_starts", start_table())
+    for i in 0..rpg.skills.SKILLS {
+        let s = rpg.skills.skill_at(i)
+        add(mut out, "card_${skill_id(s)}", skill_card(s))
+    }
     add(mut out, "sword_speed", num(pace(novice(0))))
     add(mut out, "axe_speed", num(pace(novice(1))))
     add(mut out, "points", "${rpg.sim.POINTS_PER_LEVEL}")
@@ -212,6 +248,59 @@ priv fn floor_table() -> str {
             span(rpg.sim.item_power(rpg.sim.reward_at(floor, 0.0)), rpg.sim.item_power(rpg.sim.reward_at(floor, 1.0))),
         ])
     }
+    close(mut t)
+    t
+}
+
+/// The guide page of a skill.
+priv fn skill_id(s: rpg.skills.Skill) -> str {
+    match s { .Leap => "leap", .WarCry => "warcry", .Firebolt => "bolt", .FrostNova => "nova", .Lightning => "lightning", .ShadowStep => "step", .FireTrap => "trap" }
+}
+
+priv fn rest(q: rpg.skills.Spec) -> str { if q.wait > 0.0 { "${num(q.wait)} s" } else { "None" } }
+
+priv fn skill_table() -> str {
+    let t = table(["Key", "Skill", "Path", "Points needed in that path", "Mana", "Wait"])
+    for i in 0..rpg.skills.SKILLS {
+        let s = rpg.skills.skill_at(i)
+        let q = rpg.skills.spec(s)
+        row(mut t, ["${i + 1}", "[[${skill_id(s)}|${q.name}]]", rpg.skills.path_name(q.path), if q.needs == 0 { "None" } else { "${q.needs}" }, num(q.cost), rest(q)])
+    }
+    close(mut t)
+    t
+}
+
+/// Cost and what it does at a few ranks, for a hero with starting attributes.
+priv fn skill_card(s: rpg.skills.Skill) -> str {
+    let q = rpg.skills.spec(s)
+    let t = table(["Path", "Points needed first", "Wait"])
+    row(mut t, ["[[skills|${rpg.skills.path_name(q.path)}]]", if q.needs == 0 { "None" } else { "${q.needs}" }, rest(q)])
+    close(mut t)
+    t.push(table(["Rank", "Mana", "Strength"]))
+    for rank in [1i64, 3i64, 5i64, rpg.skills.MOST_RANKS] { row(mut t, ["$rank", num(rpg.skills.cost(s, rank)), "${rpg.skills.strength(rank)}%"]) }
+    close(mut t)
+    t
+}
+
+/// One column for each hero.
+priv fn start_table() -> str {
+    let heads: Vec<str> = [""]
+    let rows: Vec<Vec<str>> = [["Skill"], ["Gear"], ["Strength"], ["Dexterity"], ["Vitality"], ["Energy"], ["Life"], ["Mana"]]
+    for i in 0..rpg.skills.STARTS {
+        let k = rpg.skills.kit(rpg.skills.start_at(i))
+        let h = rpg.sim.Game.load(rpg.save.fresh(1, rpg.skills.start_at(i))).hero.stats()
+        heads.push(k.name.clone())
+        rows[0].push("[[${skill_id(k.skill)}|${rpg.skills.spec(k.skill).name}]]")
+        rows[1].push("${k.gear[0].name}, ${k.gear[1].name}")
+        rows[2].push("${k.strength}")
+        rows[3].push("${k.dexterity}")
+        rows[4].push("${k.vitality}")
+        rows[5].push("${k.energy}")
+        rows[6].push(num(h.life))
+        rows[7].push(num(h.mana))
+    }
+    let t = table(heads)
+    for r in rows { row(mut t, r) }
     close(mut t)
     t
 }
@@ -301,7 +390,7 @@ priv fn attribute_table() -> str {
     let e = novice(1)
     e.energy += 100
     let q = e.stats()
-    row(mut t, ["Energy", "${each(q.mana, base.mana)} mana, faster mana recovery, and ${each(q.spell_min.to_f32(), base.spell_min.to_f32())}–${each(q.spell_max.to_f32(), base.spell_max.to_f32())} [[bolt|Blood Bolt]] damage"])
+    row(mut t, ["Energy", "${each(q.mana, base.mana)} mana, faster mana recovery, and ${each(q.spell_min.to_f32(), base.spell_min.to_f32())}–${each(q.spell_max.to_f32(), base.spell_max.to_f32())} [[skills|spell]] damage"])
     close(mut t)
     t
 }
@@ -472,8 +561,10 @@ const SHOT_W: i64 = 230
 const SHOT_H: i64 = 128
 
 /// An empty room with the hero in the middle and the lights up.
-priv fn stage() -> rpg.app.App {
-    let a = rpg.app.App.new(3)
+priv fn stage() -> rpg.app.App { begin(.Sorcerer) }
+
+priv fn begin(start: rpg.skills.Start) -> rpg.app.App {
+    let a = rpg.app.App.load(rpg.save.fresh(3, start))
     a.help = false
     a.map_open = false
     a.game.mons.clear()
@@ -499,6 +590,15 @@ priv fn foe(mut a: rpg.app.App, kind: rpg.sim.Kind, warden: bool, dx: f32, dy: f
 priv fn attack(mut a: rpg.app.App, i: u64, part: f32) {
     a.game.mons[i].mood = .Windup
     a.game.mons[i].t = rpg.sim.breed(a.game.mons[i].kind).windup * part
+}
+
+/// Use a skill towards a spot and let some time pass.
+priv fn skill(mut a: rpg.app.App, s: rpg.skills.Skill, dx: f32, dy: f32, ticks: u64) {
+    let i = rpg.skills.index(s)
+    a.game.hero.ranks[i] = std.num.max(a.game.hero.ranks[i], 1)
+    a.game.command(.Pick(s))
+    a.game.command(.Cast { x: a.game.hero.x + dx, y: a.game.hero.y + dy })
+    run(mut a, ticks)
 }
 
 priv fn run(mut a: rpg.app.App, ticks: u64) {
@@ -583,6 +683,48 @@ pub fn picture(name: str) -> Option<Vec<u8>> {
         run(mut a, 20)
         cx = 350
         cy = 180
+    } else if name == "leap" {
+        a = begin(.Warrior)
+        let _ = foe(mut a, .Skeleton, false, 1.8, 0.4)
+        let _ = foe(mut a, .Ghoul, false, 2.9, -0.6)
+        skill(mut a, .Leap, 2.4, 0.0, 15)
+        cx = 335
+        cy = 148
+    } else if name == "warcry" {
+        a = begin(.Warrior)
+        dress(mut a, 1)
+        let _ = foe(mut a, .Skeleton, false, 1.4, 0.2)
+        let _ = foe(mut a, .Ghoul, false, -0.3, 1.5)
+        let _ = foe(mut a, .Ghoul, false, 0.4, -1.5)
+        skill(mut a, .WarCry, 1.0, 0.0, 20)
+    } else if name == "nova" {
+        let _ = foe(mut a, .Skeleton, false, 1.4, 0.0)
+        let _ = foe(mut a, .Ghoul, false, -0.2, 1.6)
+        let _ = foe(mut a, .Ghoul, false, 0.6, -1.5)
+        skill(mut a, .FrostNova, 1.0, 0.0, 26)
+    } else if name == "lightning" {
+        let _ = foe(mut a, .Skeleton, false, 2.0, -0.6)
+        let _ = foe(mut a, .Ghoul, false, 2.6, 1.0)
+        let _ = foe(mut a, .Archer, false, 0.9, 2.2)
+        skill(mut a, .Lightning, 2.0, -0.6, 14)
+        cx = 345
+        cy = 180
+    } else if name == "step" {
+        a = begin(.Rogue)
+        let i = foe(mut a, .Archer, false, 2.6, 0.0)
+        a.game.mons[i].face = 3.1416
+        skill(mut a, .ShadowStep, 2.6, 0.0, 9)
+        cx = 330
+    } else if name == "trap" {
+        a = begin(.Rogue)
+        let _ = foe(mut a, .Skeleton, false, 3.6, 0.0)
+        skill(mut a, .FireTrap, 2.0, 0.0, 45)
+        cx = 350
+        cy = 180
+    } else if name == "choose" {
+        a.choosing = true
+        cx = 124
+        cy = 108
     } else if name == "armor" {
         dress(mut a, 2)
     } else if name == "sword" {

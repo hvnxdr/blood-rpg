@@ -22,11 +22,14 @@ blood build -o build/blood-rpg
 | Shift + left click | Attack without moving |
 | Third swing in a row | A heavy blow that hits everyone in front |
 | Space | Dodge towards the mouse; nothing can hurt you during it |
-| Right click | Blood Bolt; in the bag, drop an item |
+| Right click | Use the chosen skill; in the bag, drop an item |
+| 1 to 7 | Choose a skill |
 | Q / W | Life / mana potion |
-| I / C / Tab | Inventory / character / map |
+| I / C / S / Tab | Inventory / character / skills / map |
 | Esc / P | Pause menu: resume, controls, new hero or quit |
 | F11 | Full screen |
+
+A new hero starts as a Warrior, Sorcerer or Rogue, each with a first skill and gear. After that anyone can learn any of the seven skills on the paths of Might, Sorcery and Cunning.
 
 Swords swing faster and crit more. Axes are slower, but every swing hits everyone in front and stuns heavy enemies sooner.
 
@@ -45,6 +48,7 @@ Its numbers and pictures come from the game itself, so they always match the bui
 blood test --release              # rules, input and drawing
 ./build/blood-rpg --demo          # watch the bot play
 ./build/blood-rpg --simulate 100  # let the bot play 100 heroes and print how far they got
+./build/blood-rpg --as rogue --simulate 100  # the same with another start
 ./build/blood-rpg --shot a.bmp 30 # save a picture 30 seconds into a bot game
 ```
 
@@ -54,6 +58,7 @@ blood test --release              # rules, input and drawing
 |---|---|
 | `src/sim.blood` | The rules: combat, monsters, loot, levels. No I/O, same seed gives the same game |
 | `src/map.blood`, `src/items.blood` | Crypt layout and pathfinding; gear and affixes |
+| `src/skills.blood`, `src/icons.blood` | Skills, paths and starting heroes; their pictures |
 | `src/save.blood` | The hero between floors, and the save file |
 | `src/bot.blood`, `src/balance.blood` | The autoplay bot and the balance report |
 | `src/gfx.blood`, `src/font.blood` | Software canvas, lighting and text |

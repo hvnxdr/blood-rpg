@@ -4,7 +4,6 @@ namespace rpg.sim
 
 pub const DT: f32 = 0.016666667
 pub const BAG: u64 = 24
-pub const BOLT_COST: f32 = 6.0
 const HERO_R: f32 = 0.24
 pub const REACH: f32 = 1.25
 pub const HERO_SPEED: f32 = 4.1
@@ -47,7 +46,7 @@ pub const POINTS_PER_LEVEL: i64 = 5
 pub const POWER_START: f32 = 0.6
 pub const POWER_GROWTH: f32 = 1.1
 /// Floor number to this power multiplies the power of every monster on it.
-pub const FLOOR_POWER: f32 = 1.4
+pub const FLOOR_POWER: f32 = 1.45
 /// Experience and loot also improve on each floor, but by a fixed step, so the way down gets steeper.
 pub const FLOOR_REWARD: f32 = 0.6
 /// Loot depths gained for each step of worth.
@@ -83,6 +82,8 @@ pub enum Mood { Idle, Chase, Windup, Recover, Stagger, Dead }
 pub struct Monster {
     pub id: u64
     pub kind: Kind
+    /// Seconds left frozen.
+    pub chill: f32 = 0.0
     /// The guardian of the exit.
     pub warden: bool = false
     pub x: f32
@@ -188,12 +189,16 @@ pub struct Bolt {
     pub from_hero: bool
 }
 
+/// A trap waiting on the floor.
+@derive(Copy)
+pub struct Trap { pub x: f32, pub y: f32, pub t: f32 = 0.0 }
+
 /// What the hero is trying to do.
 @derive(Copy, Eq)
 pub enum Goal { None, Move, Attack { id: u64 }, Loot { id: u64 }, Leave }
 
 @derive(Copy, Eq)
-pub enum Act { Ready, Swing, Cast, Dodge }
+pub enum Act { Ready, Swing, Cast, Leap, Dodge }
 
 pub struct Hero {
     pub x: f32
@@ -217,6 +222,16 @@ pub struct Hero {
     pub combo_left: f32 = 0.0
     /// Seconds until the next dodge.
     pub dodge_wait: f32 = 0.0
+    /// The skill being used, and the one on the right button.
+    pub act_skill: rpg.skills.Skill = .Firebolt
+    pub picked: rpg.skills.Skill = .Firebolt
+    pub skill_points: i64 = 0
+    /// Rank of each skill and seconds until it is ready, in `rpg.skills.index` order.
+    pub ranks: Vec<i64> = []
+    pub waits: Vec<f32> = []
+    /// Seconds left of a War Cry, and of the certain critical hit after a Shadow Step.
+    pub guard: f32 = 0.0
+    pub mark: f32 = 0.0
     pub aim_x: f32 = 0.0
     pub aim_y: f32 = 0.0
     pub life: f32 = 1.0
@@ -310,7 +325,10 @@ pub enum Command {
     Loot { id: u64 }
     Leave
     Stop
+    /// Use the picked skill towards a point.
     Cast { x: f32, y: f32 }
+    Pick { skill: rpg.skills.Skill }
+    Learn { skill: rpg.skills.Skill }
     /// Swing towards a point without taking a step.
     Swing { x: f32, y: f32 }
     Dodge { x: f32, y: f32 }
@@ -327,10 +345,19 @@ pub enum Command {
 pub enum CueKind {
     Swing, Hit, Crit, Kill, WardenKill, Hurt, Cast, BoltHit, Shoot,
     Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Dodge, Evade, Smash, Stun, Slam, Wake, Died, Cleared,
+    Learn, Leap, Land, Cry, Nova, Zap, Blink, TrapSet, Boom,
 }
 
 @derive(Copy)
-pub struct Cue { pub kind: CueKind, pub x: f32, pub y: f32, pub n: i64 = 0 }
+pub struct Cue {
+    pub kind: CueKind
+    pub x: f32
+    pub y: f32
+    pub n: i64 = 0
+    /// Where it leads, for things that go from one place to another.
+    pub tx: f32 = 0.0
+    pub ty: f32 = 0.0
+}
 
 @derive(Copy, Eq)
 pub enum Phase { Playing, Dead, Cleared }
@@ -344,6 +371,7 @@ pub struct Game {
     pub mons: Vec<Monster> = []
     pub drops: Vec<Drop> = []
     pub bolts: Vec<Bolt> = []
+    pub traps: Vec<Trap> = []
     pub cues: Vec<Cue> = []
     pub phase: Phase = .Playing
     pub time: f32 = 0.0
@@ -372,7 +400,7 @@ pub fn power_at(floor: i64, depth: f32) -> f32 {
 /// What a monster is worth in experience and loot at the same place.
 pub fn reward_at(floor: i64, depth: f32) -> f32 { POWER_START + depth * POWER_GROWTH + (floor - 1).to_f32() * FLOOR_REWARD }
 
-pub fn Game.new(seed: u64) -> Game { Game.load(rpg.save.fresh(seed)) }
+pub fn Game.new(seed: u64) -> Game { Game.load(rpg.save.fresh(seed, .Sorcerer)) }
 
 /// The hero as they will arrive on the next floor.
 pub fn Game.next_floor(g: Game) -> rpg.save.Save {
@@ -394,6 +422,9 @@ pub fn Game.next_floor(g: Game) -> rpg.save.Save {
         mana_potions: std.num.max(h.mana_potions, MANA_POTIONS),
         bag: h.bag.clone(),
         worn: h.worn.clone(),
+        skill_points: h.skill_points,
+        ranks: h.ranks.clone(),
+        picked: rpg.skills.index(h.picked),
     }
 }
 
@@ -418,6 +449,10 @@ pub fn Game.load(move s: rpg.save.Save) -> Game {
         mana_potions: s.mana_potions,
         bag: s.bag.clone(),
         worn: s.worn.clone(),
+        skill_points: s.skill_points,
+        ranks: s.ranks.clone(),
+        waits: Vec.filled(rpg.skills.SKILLS, 0.0f32),
+        picked: rpg.skills.skill_at(s.picked),
     }
     let full = hero.stats()
     hero.life = full.life
@@ -522,20 +557,17 @@ pub fn Game.command(mut g: Game, c: Command) {
         .Stop => g.hero.goal = .None,
         .Cast { x, y } => {
             if g.hero.act != .Ready { return }
-            if g.hero.mana < BOLT_COST {
-                g.cue(.Refuse, hx, hy, 0)
-                return
-            }
-            g.hero.mana -= BOLT_COST
-            g.hero.goal = .None
-            g.hero.combo = 0
-            g.hero.act = .Cast
-            g.hero.act_t = 0.0
-            g.hero.act_len = 0.36
-            g.hero.act_done = false
-            g.hero.aim_x = x
-            g.hero.aim_y = y
-            g.hero.face = std.f32.atan2(y - hy, x - hx)
+            g.start_skill(g.hero.picked, x, y)
+        },
+        .Pick(skill) => {
+            if g.hero.rank(skill) > 0 { g.hero.picked = skill } else { g.cue(.Refuse, hx, hy, 0) }
+        },
+        .Learn(skill) => {
+            if !g.hero.can_learn(skill) { return }
+            g.hero.skill_points -= 1
+            let i = rpg.skills.index(skill)
+            g.hero.ranks[i] += 1
+            g.cue(.Learn, hx, hy, 0)
         },
         .Swing { x, y } => {
             if g.hero.act != .Ready { return }
@@ -543,9 +575,13 @@ pub fn Game.command(mut g: Game, c: Command) {
             g.start_swing(0)
         },
         .Dodge { x, y } => {
-            if g.hero.dodge_wait > 0.0 || g.hero.act == .Dodge { return }
+            if g.hero.dodge_wait > 0.0 || g.hero.act == .Dodge || g.hero.act == .Leap { return }
             // A dodge breaks off a swing or a spell. A spell not yet thrown gives its mana back.
-            if g.hero.act == .Cast && !g.hero.act_done { g.hero.mana += BOLT_COST }
+            if g.hero.act == .Cast && !g.hero.act_done {
+                g.hero.mana += g.hero.cost(g.hero.act_skill)
+                let i = rpg.skills.index(g.hero.act_skill)
+                g.hero.waits[i] = 0.0
+            }
             if dist(hx, hy, x, y) > 0.05 { g.hero.face = std.f32.atan2(y - hy, x - hx) }
             g.hero.goal = .None
             // Dodging gives up the finisher.
@@ -661,6 +697,7 @@ pub fn Game.tick(mut g: Game) {
     g.tick_hero()
     g.tick_monsters()
     g.tick_bolts()
+    g.tick_traps()
     g.tick_drops()
 }
 
@@ -785,6 +822,9 @@ priv fn Game.tick_hero(mut g: Game) {
     g.hero.flash = std.f32.max(0.0, g.hero.flash - DT)
     g.hero.dodge_wait = std.f32.max(0.0, g.hero.dodge_wait - DT)
     g.hero.mana = std.f32.min(s.mana, g.hero.mana + (0.8 + s.energy.to_f32() * 0.04) * DT)
+    g.hero.guard = std.f32.max(0.0, g.hero.guard - DT)
+    g.hero.mark = std.f32.max(0.0, g.hero.mark - DT)
+    for w in mut g.hero.waits { w = std.f32.max(0.0, w - DT) }
     g.hero.combo_left -= DT
     if g.hero.combo_left <= 0.0 { g.hero.combo = 0 }
     if g.hero.heal > 0.0 {
@@ -797,9 +837,15 @@ priv fn Game.tick_hero(mut g: Game) {
         if g.hero.act == .Dodge {
             let _ = g.slide_hero(g.hero.face.cos() * DODGE_SPEED * DT, g.hero.face.sin() * DODGE_SPEED * DT)
         }
-        if !g.hero.act_done && g.hero.act_t >= g.hero.act_len * 0.5 {
+        if g.hero.act == .Leap {
+            let part = DT / g.hero.act_len
+            let _ = g.slide_hero(g.hero.aim_x * part, g.hero.aim_y * part)
+        }
+        // A leap lands at its end. Everything else happens half way.
+        let due = if g.hero.act == .Leap { g.hero.act_len } else { g.hero.act_len * 0.5 }
+        if !g.hero.act_done && g.hero.act_t >= due {
             g.hero.act_done = true
-            if g.hero.act == .Swing { g.land_swing(s) } else { g.launch_bolt(s) }
+            if g.hero.act == .Swing { g.land_swing(s) } else { g.use_skill(s) }
         }
         if g.hero.act_t < g.hero.act_len { return }
         g.hero.act = .Ready
@@ -870,11 +916,22 @@ priv fn Game.land_swing(mut g: Game, s: Stats) {
     let .Some(i) = found else { return }
     let m = g.mons[i]
     if dist(g.hero.x, g.hero.y, m.x, m.y) > REACH + 0.5 + (m.size() - 1.0) * 0.3 { return }
-    let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max)
-    let crit = g.rng.below(100).to_i64() < s.crit
-    if crit { dmg *= CRIT_TIMES }
+    let (dmg, crit) = g.roll_blow(s, 5, true)
     if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
     g.wound(i, dmg, crit, g.hero.x, g.hero.y, Force { poise: s.poise, shove: 1.0 })
+}
+
+/// Weapon damage for one blow, and whether it was critical. A melee blow uses up a Shadow Step.
+priv fn Game.roll_blow(mut g: Game, s: Stats, fifths: i64, melee: bool) -> (i64, bool) {
+    let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max) * fifths / 5
+    let crit = g.rng.below(100).to_i64() < s.crit
+    if melee && g.hero.mark > 0.0 {
+        g.hero.mark = 0.0
+        crit = true
+        dmg = dmg * rpg.skills.STEP_PERCENT / 100 * rpg.skills.strength(g.hero.rank(.ShadowStep)) / 100
+    }
+    if crit { dmg *= CRIT_TIMES }
+    (dmg, crit)
 }
 
 /// How long a small monster shrugs off light hits after a stagger.
@@ -900,9 +957,7 @@ priv fn Game.land_wide(mut g: Game, s: Stats, extra: f32, fifths: i64, force: Fo
         if d > REACH + extra + (m.size() - 1.0) * 0.3 { continue }
         let ahead = (m.x - g.hero.x) * fx + (m.y - g.hero.y) * fy
         if ahead < d * 0.3 || !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) { continue }
-        let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max) * fifths / 5
-        let crit = g.rng.below(100).to_i64() < s.crit
-        if crit { dmg *= CRIT_TIMES }
+        let (dmg, crit) = g.roll_blow(s, fifths, true)
         if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
         count += 1
         g.wound(i, dmg, crit, g.hero.x, g.hero.y, force)
@@ -933,7 +988,7 @@ priv fn Game.in_front(g: Game) -> Option<u64> {
 priv fn Game.launch_bolt(mut g: Game, s: Stats) {
     let dx = g.hero.face.cos()
     let dy = g.hero.face.sin()
-    let dmg = rpg.map.roll(mut g.rng, s.spell_min, s.spell_max)
+    let dmg = g.roll_spell(s, .Firebolt, 100)
     g.bolts.push(Bolt { x: g.hero.x + dx * 0.3, y: g.hero.y + dy * 0.3, vx: dx * 9.5, vy: dy * 9.5, dmg, ttl: 1.3, from_hero: true })
     g.cue(.Cast, g.hero.x, g.hero.y, 0)
 }
@@ -971,7 +1026,8 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
             g.cue(.Stun, m.x, m.y, 0)
         }
     }
-    g.cue(if crit { .Crit } else { .Hit }, m.x, m.y, hit)
+    // A shout or a surprise staggers without hurting.
+    if hit > 0 { g.cue(if crit { .Crit } else { .Hit }, m.x, m.y, hit) }
     if m.life > 0.0 {
         g.mons[i] = m
         return
@@ -995,6 +1051,7 @@ priv fn Game.reward(mut g: Game, m: Monster) {
         g.hero.xp -= xp_needed(g.hero.level)
         g.hero.level += 1
         g.hero.points += POINTS_PER_LEVEL
+        g.hero.skill_points += rpg.skills.POINTS_PER_LEVEL
         let s = g.hero.stats()
         g.hero.life = s.life
         g.hero.mana = s.mana
@@ -1075,12 +1132,13 @@ priv fn Game.tick_drops(mut g: Game) {
 
 /// Take damage from a monster, less what armor stops.
 priv fn Game.hurt(mut g: Game, raw: f32) {
-    if g.hero.act == .Dodge {
+    if g.hero.act == .Dodge || g.hero.act == .Leap {
         g.cue(.Evade, g.hero.x, g.hero.y, 0)
         return
     }
     let s = g.hero.stats()
     let dmg = std.f32.max(1.0, raw * ARMOR_HALF / (ARMOR_HALF + s.armor.to_f32()))
+    if g.hero.guard > 0.0 { dmg *= 1.0 - rpg.skills.CRY_GUARD }
     g.hero.life -= dmg
     g.hero.flash = 0.15
     g.cue(.Hurt, g.hero.x, g.hero.y, (dmg + 0.5).to_i64())
@@ -1113,6 +1171,13 @@ priv fn Game.tick_monsters(mut g: Game) {
             if g.level.fits(m.x, m.y + m.push_y * DT, rad) { m.y += m.push_y * DT }
             m.push_x *= 0.86
             m.push_y *= 0.86
+        }
+        if m.chill > 0.0 {
+            // Frozen: nothing moves on, not even a blow half way through.
+            m.chill = std.f32.max(0.0, m.chill - DT)
+            m.t -= DT
+            g.mons[i] = m
+            continue
         }
         match m.mood {
             .Idle => {
@@ -1231,7 +1296,7 @@ priv fn Game.tick_bolts(mut g: Game) {
                 g.wound(k, b.dmg, false, b.x - b.vx * DT, b.y - b.vy * DT, Force { poise: BOLT_POISE, shove: 0.8 })
                 break
             }
-        } else if g.hero.act != .Dodge && dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {
+        } else if g.hero.act != .Dodge && g.hero.act != .Leap && dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {
             gone = true
             g.hurt(b.dmg.to_f32())
             if g.phase != .Playing { return }
@@ -1242,5 +1307,218 @@ priv fn Game.tick_bolts(mut g: Game) {
             g.bolts[i] = b
             i += 1
         }
+    }
+}
+
+// ---- Skills ----
+
+pub fn Hero.rank(h: Hero, s: rpg.skills.Skill) -> i64 { h.ranks[rpg.skills.index(s)] }
+
+pub fn Hero.cost(h: Hero, s: rpg.skills.Skill) -> f32 { rpg.skills.cost(s, h.rank(s)) }
+
+/// Seconds until a skill can be used again.
+pub fn Hero.wait(h: Hero, s: rpg.skills.Skill) -> f32 { h.waits[rpg.skills.index(s)] }
+
+pub fn Hero.can_learn(h: Hero, s: rpg.skills.Skill) -> bool {
+    let q = rpg.skills.spec(s)
+    h.skill_points > 0 && h.rank(s) < rpg.skills.MOST_RANKS && rpg.skills.points_in(h.ranks, q.path) >= q.needs
+}
+
+pub fn Hero.can_use(h: Hero, s: rpg.skills.Skill) -> bool {
+    h.rank(s) > 0 && h.wait(s) <= 0.0 && h.mana >= h.cost(s)
+}
+
+/// The monster in view nearest to a point, if it is close to it and within `range` of the hero.
+pub fn Game.target(g: Game, x: f32, y: f32, range: f32) -> Option<u64> {
+    let best = rpg.skills.AIM
+    let found: Option<u64> = .None
+    for i in 0..g.mons.len() {
+        let m = g.mons[i]
+        if !m.alive() || dist(g.hero.x, g.hero.y, m.x, m.y) > range { continue }
+        let d = dist(x, y, m.x, m.y)
+        if d >= best || !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) { continue }
+        best = d
+        found = .Some(i)
+    }
+    found
+}
+
+/// The furthest point towards `x, y` that a body can reach in a straight line, up to `range` tiles.
+priv fn Game.reach(g: Game, x: f32, y: f32, range: f32) -> (f32, f32) {
+    let hx = g.hero.x
+    let hy = g.hero.y
+    let d = std.f32.max(dist(hx, hy, x, y), 0.01)
+    let go = std.f32.min(d, range)
+    while go > 0.1 {
+        let tx = hx + (x - hx) / d * go
+        let ty = hy + (y - hy) / d * go
+        if g.level.clear_line(hx, hy, tx, ty, HERO_R + rpg.map.MARGIN) { return (tx, ty) }
+        go -= 0.1
+    }
+    (hx, hy)
+}
+
+priv fn Game.start_skill(mut g: Game, skill: rpg.skills.Skill, x: f32, y: f32) {
+    let q = rpg.skills.spec(skill)
+    let hx = g.hero.x
+    let hy = g.hero.y
+    if !g.hero.can_use(skill) {
+        g.cue(.Refuse, hx, hy, 0)
+        return
+    }
+    g.hero.act_id = 0
+    if skill == .ShadowStep || skill == .Lightning {
+        let range = if skill == .ShadowStep { rpg.skills.STEP_RANGE } else { rpg.skills.ZAP_RANGE }
+        let .Some(i) = g.target(x, y, range) else {
+            g.cue(.Refuse, hx, hy, 4)
+            return
+        }
+        g.hero.act_id = g.mons[i].id
+    }
+    g.hero.mana -= g.hero.cost(skill)
+    let at = rpg.skills.index(skill)
+    g.hero.waits[at] = q.wait
+    g.hero.goal = .None
+    g.hero.combo = 0
+    g.hero.act = .Cast
+    g.hero.act_skill = skill
+    g.hero.act_t = 0.0
+    g.hero.act_len = q.time
+    g.hero.act_done = false
+    g.hero.aim_x = x
+    g.hero.aim_y = y
+    if dist(hx, hy, x, y) > 0.05 { g.hero.face = std.f32.atan2(y - hy, x - hx) }
+    if skill == .Leap {
+        let to = g.reach(x, y, rpg.skills.LEAP_RANGE)
+        g.hero.act = .Leap
+        // In the air, the aim holds how far there is to go.
+        g.hero.aim_x = to.0 - hx
+        g.hero.aim_y = to.1 - hy
+        g.cue(.Leap, hx, hy, 0)
+    }
+}
+
+/// Spell damage at the skill's rank and `percent` of the usual.
+priv fn Game.roll_spell(mut g: Game, s: Stats, skill: rpg.skills.Skill, percent: i64) -> i64 {
+    rpg.map.roll(mut g.rng, s.spell_min, s.spell_max) * rpg.skills.strength(g.hero.rank(skill)) / 100 * percent / 100
+}
+
+priv fn Game.use_skill(mut g: Game, s: Stats) {
+    let hx = g.hero.x
+    let hy = g.hero.y
+    match g.hero.act_skill {
+        .Firebolt => g.launch_bolt(s),
+        .Leap => {
+            g.cue(.Land, hx, hy, 0)
+            let fifths = rpg.skills.LEAP_FIFTHS * rpg.skills.strength(g.hero.rank(.Leap)) / 100
+            g.blast(s, hx, hy, rpg.skills.LEAP_RADIUS, fifths, Force { poise: 2.0, shove: 2.0 }, true)
+        },
+        .WarCry => {
+            g.hero.guard = rpg.skills.cry_time(g.hero.rank(.WarCry))
+            g.cue(.Cry, hx, hy, 0)
+            for i in 0..g.mons.len() {
+                let m = g.mons[i]
+                if !m.alive() || dist(hx, hy, m.x, m.y) > rpg.skills.CRY_RADIUS || !g.level.clear_line(hx, hy, m.x, m.y, 0.05) { continue }
+                g.wound(i, 0, false, hx, hy, Force { poise: 3.0, shove: 1.6 })
+            }
+        },
+        .FrostNova => {
+            g.cue(.Nova, hx, hy, 0)
+            for i in 0..g.mons.len() {
+                let m = g.mons[i]
+                if !m.alive() || dist(hx, hy, m.x, m.y) > rpg.skills.NOVA_RADIUS || !g.level.clear_line(hx, hy, m.x, m.y, 0.05) { continue }
+                let dmg = g.roll_spell(s, .FrostNova, rpg.skills.NOVA_PERCENT)
+                g.wound(i, dmg, false, hx, hy, Force { poise: BOLT_POISE, shove: 0.4 })
+                g.mons[i].chill = rpg.skills.nova_time(g.hero.rank(.FrostNova)) * (if m.heavy() { rpg.skills.NOVA_HEAVY } else { 1.0 })
+            }
+        },
+        .Lightning => g.zap(s),
+        .ShadowStep => {
+            let .Some(i) = g.find(g.hero.act_id) else { return }
+            let m = g.mons[i]
+            // Straight behind it if there is room, else as near to that as possible.
+            for turn in [0.0f32, 0.6f32, -0.6f32, 1.2f32, -1.2f32, 1.8f32, -1.8f32, 2.4f32, -2.4f32, 3.14f32] {
+                let a = m.face + 3.1416 + turn
+                let x = m.x + a.cos() * 0.85
+                let y = m.y + a.sin() * 0.85
+                if !g.level.clear_line(m.x, m.y, x, y, HERO_R) { continue }
+                g.hero.x = x
+                g.hero.y = y
+                g.hero.face = std.f32.atan2(m.y - y, m.x - x)
+                g.hero.mark = rpg.skills.STEP_TIME
+                // Taken by surprise: whatever it was doing stops.
+                g.wound(i, 0, false, x, y, Force { poise: 2.0, shove: 0.0 })
+                g.cues.push(Cue { kind: .Blink, x: hx, y: hy, tx: x, ty: y })
+                return
+            }
+        },
+        .FireTrap => {
+            let to = g.reach(g.hero.aim_x, g.hero.aim_y, rpg.skills.TRAP_RANGE)
+            if g.traps.len() >= rpg.skills.TRAPS { let _ = try g.traps.remove(0) }
+            g.traps.push(Trap { x: to.0, y: to.1 })
+            g.cue(.TrapSet, to.0, to.1, 0)
+        },
+    }
+}
+
+/// Weapon damage to everything within `radius` of a point.
+priv fn Game.blast(mut g: Game, s: Stats, x: f32, y: f32, radius: f32, fifths: i64, force: Force, melee: bool) {
+    for i in 0..g.mons.len() {
+        let m = g.mons[i]
+        if !m.alive() || dist(x, y, m.x, m.y) > radius + (m.size() - 1.0) * 0.3 || !g.level.clear_line(x, y, m.x, m.y, 0.05) { continue }
+        let (dmg, crit) = g.roll_blow(s, fifths, melee)
+        g.wound(i, dmg, crit, x, y, force)
+    }
+}
+
+/// Lightning strikes the target, then jumps to the nearest enemy it has not hit.
+priv fn Game.zap(mut g: Game, s: Stats) {
+    let hit: Vec<u64> = []
+    let x = g.hero.x
+    let y = g.hero.y
+    let next = g.find(g.hero.act_id)
+    let percent = rpg.skills.ZAP_PERCENT
+    while next is .Some(i) {
+        let m = g.mons[i]
+        g.cues.push(Cue { kind: .Zap, x, y, tx: m.x, ty: m.y, n: hit.len().to_i64() })
+        let dmg = g.roll_spell(s, .Lightning, percent)
+        g.wound(i, dmg, false, x, y, Force { poise: BOLT_POISE, shove: 0.5 })
+        hit.push(m.id)
+        percent = percent * rpg.skills.ZAP_KEEP / 100
+        x = m.x
+        y = m.y
+        next = .None
+        if hit.len().to_i64() >= rpg.skills.zap_targets(g.hero.rank(.Lightning)) { break }
+        let best = rpg.skills.ZAP_JUMP
+        for k in 0..g.mons.len() {
+            let o = g.mons[k]
+            if !o.alive() || hit.contains(o.id) { continue }
+            let d = dist(x, y, o.x, o.y)
+            if d >= best || !g.level.clear_line(x, y, o.x, o.y, 0.05) { continue }
+            best = d
+            next = .Some(k)
+        }
+    }
+}
+
+priv fn Game.tick_traps(mut g: Game) {
+    let i: u64 = 0
+    while i < g.traps.len() {
+        g.traps[i].t += DT
+        let q = g.traps[i]
+        let sprung = false
+        for m in g.mons {
+            if q.t > rpg.skills.TRAP_ARM && m.alive() && dist(q.x, q.y, m.x, m.y) < 0.6 + 0.2 * m.size() { sprung = true }
+        }
+        if !sprung && q.t < rpg.skills.TRAP_LAST {
+            i += 1
+            continue
+        }
+        let _ = try g.traps.remove(i)
+        if !sprung { continue }
+        g.cue(.Boom, q.x, q.y, 0)
+        let s = g.hero.stats()
+        let fifths = rpg.skills.TRAP_FIFTHS * rpg.skills.strength(g.hero.rank(.FireTrap)) / 100
+        g.blast(s, q.x, q.y, rpg.skills.TRAP_RADIUS, fifths, Force { poise: 2.0, shove: 1.8 }, false)
     }
 }

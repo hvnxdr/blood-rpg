@@ -1,0 +1,175 @@
+/// The three paths, their skills, and the heroes a player can start as.
+namespace rpg.skills
+
+@derive(Copy, Eq)
+pub enum Path { Might, Sorcery, Cunning }
+
+@derive(Copy, Eq)
+pub enum Skill { Leap, WarCry, Firebolt, FrostNova, Lightning, ShadowStep, FireTrap }
+
+pub const SKILLS: u64 = 7
+pub const MOST_RANKS: i64 = 10
+/// Extra strength for each rank after the first, in percent.
+pub const PER_RANK: i64 = 15
+pub const POINTS_PER_LEVEL: i64 = 1
+
+pub fn skill_at(i: u64) -> Skill {
+    match i { 0 => .Leap, 1 => .WarCry, 2 => .Firebolt, 3 => .FrostNova, 4 => .Lightning, 5 => .ShadowStep, _ => .FireTrap }
+}
+
+pub fn index(s: Skill) -> u64 {
+    match s { .Leap => 0, .WarCry => 1, .Firebolt => 2, .FrostNova => 3, .Lightning => 4, .ShadowStep => 5, .FireTrap => 6 }
+}
+
+pub fn path_at(i: u64) -> Path { match i { 0 => .Might, 1 => .Sorcery, _ => .Cunning } }
+
+pub fn path_name(p: Path) -> str { match p { .Might => "Might", .Sorcery => "Sorcery", .Cunning => "Cunning" } }
+
+/// Fixed facts about a skill.
+pub struct Spec {
+    pub name: str
+    pub path: Path
+    /// Mana at the first rank.
+    pub cost: f32
+    /// Seconds before it can be used again.
+    pub wait: f32
+    /// Points the hero must already have in its path.
+    pub needs: i64
+    /// Seconds it takes. The effect comes half way through, or at the end of a leap.
+    pub time: f32
+    pub says: str
+}
+
+pub fn spec(s: Skill) -> Spec {
+    match s {
+        .Leap => Spec { name: "Leap", path: .Might, cost: 8.0, wait: 3.5, needs: 0, time: 0.42, says: "Jump to a spot and slam it" },
+        .WarCry => Spec { name: "War Cry", path: .Might, cost: 10.0, wait: 9.0, needs: 3, time: 0.36, says: "Stagger all nearby, take less damage" },
+        .Firebolt => Spec { name: "Firebolt", path: .Sorcery, cost: 8.0, wait: 0.0, needs: 0, time: 0.36, says: "Burn the first enemy in its way" },
+        .FrostNova => Spec { name: "Frost Nova", path: .Sorcery, cost: 12.0, wait: 8.0, needs: 3, time: 0.36, says: "Freeze everything around you" },
+        .Lightning => Spec { name: "Chain Lightning", path: .Sorcery, cost: 10.0, wait: 0.0, needs: 6, time: 0.36, says: "Strike a target and jump to more" },
+        .ShadowStep => Spec { name: "Shadow Step", path: .Cunning, cost: 7.0, wait: 3.5, needs: 0, time: 0.22, says: "Appear behind, next hit crits" },
+        .FireTrap => Spec { name: "Fire Trap", path: .Cunning, cost: 9.0, wait: 1.5, needs: 3, time: 0.3, says: "Blows up when something steps on it" },
+    }
+}
+
+/// Extra mana for each rank after the first, in percent.
+pub const COST_PER_RANK: f32 = 10.0
+
+/// Mana a skill costs at a rank.
+pub fn cost(s: Skill, rank: i64) -> f32 { (spec(s).cost * (1.0 + (std.num.max(rank, 1) - 1).to_f32() * COST_PER_RANK / 100.0)).round() }
+
+/// How strong a skill is at a rank, in percent of its first rank.
+pub fn strength(rank: i64) -> i64 { 100 + (std.num.max(rank, 1) - 1) * PER_RANK }
+
+// Leap and Fire Trap count weapon damage in fifths, like the blows of a combo.
+pub const LEAP_RANGE: f32 = 4.5
+pub const LEAP_RADIUS: f32 = 1.5
+pub const LEAP_FIFTHS: i64 = 7
+pub const CRY_RADIUS: f32 = 3.0
+pub const CRY_TIME: f32 = 4.0
+pub const CRY_TIME_RANK: f32 = 0.4
+/// The share of each hit a War Cry stops.
+pub const CRY_GUARD: f32 = 0.4
+pub const NOVA_RADIUS: f32 = 2.6
+/// Percent of the spell damage on the character sheet.
+pub const NOVA_PERCENT: i64 = 70
+pub const NOVA_TIME: f32 = 1.6
+pub const NOVA_TIME_RANK: f32 = 0.12
+/// How much of the freeze a heavy monster suffers.
+pub const NOVA_HEAVY: f32 = 0.4
+pub const ZAP_RANGE: f32 = 7.0
+pub const ZAP_JUMP: f32 = 3.0
+pub const ZAP_PERCENT: i64 = 80
+/// What each jump keeps of the one before, in percent.
+pub const ZAP_KEEP: i64 = 80
+pub const STEP_RANGE: f32 = 6.0
+/// Seconds to use the certain critical hit.
+pub const STEP_TIME: f32 = 3.0
+/// What that hit deals at the first rank, in percent, before the critical doubles it.
+pub const STEP_PERCENT: i64 = 150
+pub const TRAP_RANGE: f32 = 5.0
+pub const TRAP_RADIUS: f32 = 1.6
+pub const TRAP_FIFTHS: i64 = 8
+pub const TRAP_ARM: f32 = 0.4
+pub const TRAP_LAST: f32 = 20.0
+pub const TRAPS: u64 = 3
+/// How close to the mouse a target has to be.
+pub const AIM: f32 = 2.5
+
+/// How many enemies Chain Lightning can hit.
+pub fn zap_targets(rank: i64) -> i64 { 3 + rank / 3 }
+
+pub fn cry_time(rank: i64) -> f32 { CRY_TIME + CRY_TIME_RANK * (rank - 1).to_f32() }
+
+pub fn nova_time(rank: i64) -> f32 { NOVA_TIME + NOVA_TIME_RANK * (rank - 1).to_f32() }
+
+/// Points spent in a path, from the ranks of every skill.
+pub fn points_in(ranks: Vec<i64>, p: Path) -> i64 {
+    let sum: i64 = 0
+    for i in 0..SKILLS {
+        if spec(skill_at(i)).path == p { sum += ranks[i] }
+    }
+    sum
+}
+
+/// What the hero is called. A path counts when it has at least half as many points as the biggest one.
+pub fn title(ranks: Vec<i64>) -> str {
+    let m = points_in(ranks, .Might)
+    let s = points_in(ranks, .Sorcery)
+    let c = points_in(ranks, .Cunning)
+    let top = std.num.max(std.num.max(m, s), std.num.max(c, 1))
+    let a = m * 2 >= top
+    let b = s * 2 >= top
+    let d = c * 2 >= top
+    if a && b && d { "Wanderer" } else if a && b { "Battlemage" } else if a && d { "Duelist" } else if b && d { "Trickster" } else if b { "Sorcerer" } else if d { "Rogue" } else { "Warrior" }
+}
+
+/// The path with the most points.
+pub fn main_path(ranks: Vec<i64>) -> Path {
+    let best: Path = .Might
+    for p in [Path.Sorcery, Path.Cunning] {
+        if points_in(ranks, p) > points_in(ranks, best) { best = p }
+    }
+    best
+}
+
+// ---- Starting heroes ----
+
+@derive(Copy, Eq)
+pub enum Start { Warrior, Sorcerer, Rogue }
+
+pub const STARTS: u64 = 3
+
+pub fn start_at(i: u64) -> Start { match i { 0 => .Warrior, 1 => .Sorcerer, _ => .Rogue } }
+
+/// What a starting hero is given. All get the same number of attribute points and one skill.
+pub struct Kit {
+    pub name: str
+    pub skill: Skill
+    pub strength: i64
+    pub dexterity: i64
+    pub vitality: i64
+    pub energy: i64
+    pub gear: Vec<rpg.items.Item>
+}
+
+priv fn plain(name: str, slot: rpg.items.Slot, base: u64, mods: rpg.items.Mods) -> rpg.items.Item {
+    rpg.items.Item { name: name.clone(), slot, rarity: .Normal, mods, base }
+}
+
+pub fn kit(s: Start) -> Kit {
+    match s {
+        .Warrior => Kit {
+            name: "Warrior", skill: .Leap, strength: 13, dexterity: 10, vitality: 12, energy: 10,
+            gear: [plain("Rusty Axe", .Weapon, 1, rpg.items.Mods { dmg_min: 4, dmg_max: 8 }), plain("Old Buckler", .Shield, 0, rpg.items.Mods { armor: 4 })],
+        },
+        .Sorcerer => Kit {
+            name: "Sorcerer", skill: .Firebolt, strength: 10, dexterity: 14, vitality: 7, energy: 14,
+            gear: [rpg.items.starter_sword(), plain("Apprentice Ring", .Ring, 0, rpg.items.Mods { mana: 4 })],
+        },
+        .Rogue => Kit {
+            name: "Rogue", skill: .ShadowStep, strength: 12, dexterity: 13, vitality: 10, energy: 10,
+            gear: [plain("Long Knife", .Weapon, 0, rpg.items.Mods { dmg_min: 4, dmg_max: 8 }), plain("Leather Vest", .Armor, 0, rpg.items.Mods { armor: 8 })],
+        },
+    }
+}

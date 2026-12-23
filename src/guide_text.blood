@@ -13,12 +13,12 @@ pub const TEXT: str = r##"
 <li>A red circle on the floor means a [[slam]] is coming. Step or [[dodge]] out of it.</li>
 <li>Your hits [[stagger]] small enemies. Heavy ones shrug that off until they are [[stun|stunned]].</li>
 <li>[[sword|Swords]] are quick and precise. [[axe|Axes]] are slow and hit the whole crowd.</li>
-<li>[[bolt|Blood Bolt]] deals with anything you would rather not walk up to.</li>
+<li>Your [[skills]] do what a weapon cannot: cross the room, freeze a crowd, or strike from afar.</li>
 </ul>
 
 @page combo | Combat | Combo | combo
 <p>Swings come in threes: two light blows, then a [[finisher]]. The pips under the hero show how far along you are.</p>
-<p>After a swing ends you have {{combo_wait}} seconds to start the next one. Wait longer, [[dodge]] or cast [[bolt|Blood Bolt]] and the combo starts again from the first blow.</p>
+<p>After a swing ends you have {{combo_wait}} seconds to start the next one. Wait longer, [[dodge]] or use a [[skills|skill]] and the combo starts again from the first blow.</p>
 <p>Hold the left button to keep swinging. Hold Shift as well to swing on the spot, at whatever is in front of you.</p>
 <p>A blow lands halfway through the swing, so you can still dodge out before it connects. You lose the hit, but you keep your life.</p>
 @why
@@ -38,7 +38,7 @@ pub const TEXT: str = r##"
 @page dodge | Combat | Dodge | dodge
 <p>Space throws you {{dodge_dist}} tiles towards the mouse in {{dodge_time}} seconds. Nothing can hurt you during it, and you can go straight through enemies, but not through walls.</p>
 <p>You can dodge again {{dodge_wait}} seconds after the last one started. The bar under the hero shows how long is left.</p>
-<p>A dodge breaks off a swing or a spell. If the spell had not left your hand, you get its mana back. It also resets your [[combo]].</p>
+<p>A dodge breaks off a swing or a spell. If the spell had not left your hand, you get its mana back. A [[leap]] cannot be broken off. It also resets your [[combo]].</p>
 @why
 <p>The dodge is there to answer a [[slam]]. It costs you the combo, so using it too early is a real loss.</p>
 
@@ -57,7 +57,7 @@ pub const TEXT: str = r##"
 <table><tr><th>What hits them</th><th>Staggered for</th></tr>
 <tr><td>Light sword blow</td><td>{{stagger_sword}} s</td></tr>
 <tr><td>Light axe blow</td><td>{{stagger_axe}} s</td></tr>
-<tr><td>Blood Bolt</td><td>{{stagger_bolt}} s</td></tr>
+<tr><td>Firebolt</td><td>{{stagger_bolt}} s</td></tr>
 <tr><td>Sword finisher</td><td>{{stagger_sword_fin}} s</td></tr>
 <tr><td>Axe finisher</td><td>{{stagger_axe_fin}} s</td></tr></table>
 <h2>Bracing</h2>
@@ -73,30 +73,91 @@ pub const TEXT: str = r##"
 <tr><td>Light axe blow</td><td>{{axe_poise}}</td></tr>
 <tr><td>Sword finisher</td><td>{{finisher_poise}}</td></tr>
 <tr><td>Axe finisher</td><td>{{axe_finisher_poise}}</td></tr>
-<tr><td>Blood Bolt</td><td>{{bolt_poise}}</td></tr>
+<tr><td>Firebolt</td><td>{{bolt_poise}}</td></tr>
 <tr><td>Any critical hit</td><td>{{crit_poise}} extra</td></tr></table>
 <p>A Brute needs {{brute_poise}} and the Warden needs {{warden_poise}}. The bar drains by {{poise_fade}} a second, so keep up the pressure. It does not fill while they are already stunned.</p>
 <p>One full [[axe]] combo stuns a Brute. A full [[sword]] combo falls just short, unless one of the blows is a [[crit|critical hit]].</p>
 
 @page crit | Combat | Critical hits | crit
 <p>A critical hit deals {{crit_times}} times the damage and shows its number in gold. It also adds extra towards a [[stun]].</p>
-<p>You start with a {{start_crit}} chance while holding the Rusty Sword. More comes from:</p>
+<p>A new Sorcerer has a {{start_crit}} chance while holding the Rusty Sword. More comes from:</p>
 <ul>
 <li>holding a [[sword]], which adds {{sword_crit}}</li>
 <li>[[attributes|Dexterity]]</li>
 <li>Keen [[bonuses|gear]]</li>
 </ul>
-<p>[[bolt|Blood Bolt]] never crits.</p>
-
-@page bolt | Combat | Blood Bolt | bolt
-<p>Right click throws a bolt towards the mouse. It costs {{bolt_cost}} mana and hits the first enemy in its way.</p>
-<p>At the start it deals {{bolt_dmg}} damage. It gets stronger with your level and with [[attributes|Energy]]. Your weapon and Strength make no difference to it.</p>
-<p>It [[stagger|staggers]] small enemies for a moment, so it can stop a [[archer|Bone Archer]] who is about to shoot. Casting resets your [[combo]].</p>
+<p>Spells never crit. A [[leap]] or a [[trap|Fire Trap]] can, and the first hit after a [[step|Shadow Step]] always does.</p>
 
 @page armor | Combat | Taking damage | armor
 <p>Armor takes a share off every hit. Each extra point helps a little less than the one before, and no amount stops everything.</p>
 {{table_armor}}
 <p>A hit always deals at least one damage. Armor comes from helms, armor and [[armorpieces|shields]], from [[attributes|Dexterity]], and from Warded [[bonuses|gear]].</p>
+
+@page skills | Skills | Skills and paths | lightning
+<p>Skills belong to three paths. <strong>Might</strong> stands its ground, <strong>Sorcery</strong> fights from afar, and <strong>Cunning</strong> is never where the blow lands. Any hero can learn any skill.</p>
+{{table_skills}}
+<p>The number keys choose a skill and right click uses it. The bar at the bottom shows them all: dark ones are not learned yet, a falling shadow means one is not ready, and blue means too little mana.</p>
+<h2>Skill points</h2>
+<p>You get one with every [[levels|level]]. Press S to spend it, on a new skill or on a higher rank of one you know. Some skills need points in their path first. Each rank adds {{per_rank}} strength and {{cost_per_rank}} mana cost, up to rank {{ranks_most}}.</p>
+<h2>Your title</h2>
+<p>The game names you after where your points are. A path counts when it has at least half as many as your biggest one.</p>
+<table><tr><th>Paths</th><th>Title</th></tr>
+<tr><td>Might</td><td>Warrior</td></tr>
+<tr><td>Sorcery</td><td>Sorcerer</td></tr>
+<tr><td>Cunning</td><td>Rogue</td></tr>
+<tr><td>Might and Sorcery</td><td>Battlemage</td></tr>
+<tr><td>Might and Cunning</td><td>Duelist</td></tr>
+<tr><td>Sorcery and Cunning</td><td>Trickster</td></tr>
+<tr><td>All three</td><td>Wanderer</td></tr></table>
+@why
+<p>There is one hero and an endless crypt, so a class you could never leave would mean starting over to try anything new. Paths give the same feeling of being someone, and leave the door open.</p>
+
+@page leap | Skills | Leap | leap
+<p>Jump up to {{leap_range}} tiles and slam the ground. It hits everything within {{leap_radius}} tiles for {{leap_dmg}} of your weapon's damage, and knocks it back. Nothing can hurt you in the air.</p>
+{{card_leap}}
+<p>It gets through [[stagger|bracing]], as a [[finisher]] does. You cannot jump over walls.</p>
+<h2>Good for</h2>
+<p>Reaching [[archer|archers]], getting out of a corner, and leaving a [[slam]] at the last moment.</p>
+
+@page warcry | Skills | War Cry | warcry
+<p>Staggers every small enemy within {{cry_radius}} tiles, and for {{cry_time}} seconds you take {{cry_guard}} less damage. Each rank adds {{cry_time_rank}} seconds. A gold ring shows it is working.</p>
+{{card_warcry}}
+<p>It also counts strongly towards a [[stun]] on heavy enemies.</p>
+<h2>Good for</h2>
+<p>The moment a crowd closes in, and the start of a fight with the [[warden|Warden]].</p>
+
+@page bolt | Skills | Firebolt | bolt
+<p>Throws a bolt towards the mouse that burns the first enemy in its way. It has no wait, so mana is the only limit.</p>
+{{card_bolt}}
+<p>A new Sorcerer deals {{bolt_dmg}} damage with it. All spells get stronger with your level and with [[attributes|Energy]]. Your weapon and Strength make no difference to them.</p>
+
+@page nova | Skills | Frost Nova | nova
+<p>Freezes everything within {{nova_radius}} tiles for {{nova_time}} seconds and deals {{nova_dmg}} of your spell damage. Each rank adds {{nova_time_rank}} seconds.</p>
+{{card_nova}}
+<p>Frozen enemies stop completely, even half way through a blow. [[brute|Brutes]] and the [[warden|Warden]] thaw sooner: the cold lasts {{nova_heavy}} as long on them.</p>
+<h2>Good for</h2>
+<p>Being surrounded. Freeze them, step out, and strike back.</p>
+
+@page lightning | Skills | Chain Lightning | lightning
+<p>Strikes the enemy nearest the mouse, up to {{zap_range}} tiles away, then jumps to others within {{zap_jump}} tiles of the last. The first strike deals {{zap_dmg}} of your spell damage and each jump keeps {{zap_keep}} of the one before.</p>
+{{card_lightning}}
+<p>It hits up to {{zap_first}} enemies at first and {{zap_last}} at the highest rank. It never misses, but it needs a target and a clear line to it.</p>
+<h2>Good for</h2>
+<p>Groups. Against one enemy, [[bolt|Firebolt]] is stronger and cheaper.</p>
+
+@page step | Skills | Shadow Step | step
+<p>Appear behind the enemy nearest the mouse, up to {{step_range}} tiles away, and stagger it. Your next melee hit within {{step_time}} seconds always [[crit|crits]] and deals {{step_dmg}} damage before the critical doubles it.</p>
+{{card_step}}
+<p>You glow violet until that hit lands. An enemy half way through a blow will hit the place you left.</p>
+<h2>Good for</h2>
+<p>[[archer|Archers]], and a strong opening on anything alone. Think twice before stepping into the middle of a pack.</p>
+
+@page trap | Skills | Fire Trap | trap
+<p>Leaves a trap up to {{trap_range}} tiles away. It arms after {{trap_arm}} seconds and blows up when an enemy steps on it, dealing {{trap_dmg}} of your weapon's damage to everything within {{trap_radius}} tiles.</p>
+{{card_trap}}
+<p>You can have {{traps}} waiting at once, each for {{trap_last}} seconds. Placing another removes the oldest. Traps never hurt you.</p>
+<h2>Good for</h2>
+<p>Corridors and doorways. Set them first, then wake the room and walk back.</p>
 
 @page weapons | Weapons | Swords and axes | axe
 <p>Weapon type decides how you fight. The numbers on the weapon decide how hard.</p>
@@ -131,18 +192,23 @@ pub const TEXT: str = r##"
 @why
 <p>Sweeping for full damage made axes better than swords at everything: the bot won almost every crypt with them. Less damage per target and a slower swing brought the two types level.</p>
 
+@page starts | Hero | Starting heroes | choose
+<p>A new hero starts as a Warrior, a Sorcerer or a Rogue. That decides your first [[skills|skill]], your gear and where your attribute points begin. It is only a head start: every hero can learn everything later.</p>
+{{table_starts}}
+<p>All three have the same number of attribute points. The colors your hero wears follow your biggest path.</p>
+
 @page attributes | Hero | Attributes | sheet
-<p>You get {{points}} points each time you [[levels|level up]]. Press C to spend them. Each attribute starts at {{start_attr}}.</p>
+<p>You get {{points}} points each time you [[levels|level up]]. Press C to spend them. Where they begin depends on your [[starts|starting hero]].</p>
 {{table_attributes}}
 <p>Your damage is the weapon's damage raised by Strength, so Strength is worth more with a better weapon.</p>
 
 @page levels | Hero | Leveling up | levels
 <p>Kills give experience. Stronger [[monsters]] give more, and the same monster gives more the deeper you go.</p>
-<p>A new level gives you {{points}} [[attributes|attribute points]], a little more life and mana, and fills both right up. If you are close to a level, that can save you in a fight.</p>
+<p>A new level gives you a [[skills|skill point]], {{points}} [[attributes|attribute points]], a little more life and mana, and fills both right up. If you are close to a level, that can save you in a fight.</p>
 {{table_levels}}
 
 @page life | Hero | Life, mana and potions | potions
-<p>A new hero has {{start_life}} life and {{start_mana}} mana, and carries {{start_life_potions}} life potions and {{start_mana_potions}} mana potions.</p>
+<p>A new hero carries {{start_life_potions}} life potions and {{start_mana_potions}} mana potions.</p>
 <ul>
 <li><strong>Life potion (Q)</strong> restores {{life_potion}} of your full life over about a second. You can be hit while it works.</li>
 <li><strong>Mana potion (W)</strong> restores {{mana_potion}} of your full mana at once.</li>
@@ -173,7 +239,7 @@ pub const TEXT: str = r##"
 {{card_archer}}
 <p>It aims at where you are when the arrow leaves the bow, not at where you are going. Keep moving sideways and it will miss.</p>
 <h2>How to beat it</h2>
-<p>Hit it with [[bolt|Blood Bolt]], or [[dodge]] through the arrow and finish it up close. It is not strong enough to survive long there.</p>
+<p>Hit it with [[bolt|Firebolt]], or [[dodge]] through the arrow and finish it up close. It is not strong enough to survive long there.</p>
 
 @page brute | Monsters | Flesh Brute | brute
 <p>Slow, tough and dangerous. Brutes appear in the deeper half of the first [[floors|floor]] and anywhere below it, and they drop [[drops|gear]] more often than anything else.</p>
@@ -233,7 +299,7 @@ pub const TEXT: str = r##"
 <p>You start the same floor again, exactly as you first entered it: same rooms, same monsters, same gear and level. What you found or learned on that floor is undone.</p>
 <h2>Saving</h2>
 <p>The game saves by itself each time you enter a floor, and carries on from there when you open it again. Quitting halfway through a floor puts you back at its start.</p>
-<p>There is one hero at a time. New hero in the pause menu replaces them for good, so it asks twice.</p>
+<p>There is one hero at a time. New hero in the pause menu lets you choose a [[starts|new one]], who replaces them for good. You can still go back until you choose.</p>
 @why
 <p>Saving at the stair and restarting there after death are the same rule, so quitting never helps or hurts you more than dying does.</p>
 
@@ -254,7 +320,9 @@ pub const TEXT: str = r##"
 <table><tr><th>Key</th><th>What it does</th></tr>
 <tr><td>Left click</td><td>Move, attack, pick up. Hold to repeat.</td></tr>
 <tr><td>Shift + left click</td><td>Attack without moving</td></tr>
-<tr><td>Right click</td><td>[[bolt|Blood Bolt]]. In the bag, drop an item.</td></tr>
+<tr><td>Right click</td><td>Use the chosen [[skills|skill]]. In the bag, drop an item.</td></tr>
+<tr><td>{{skill_keys}}</td><td>Choose a skill</td></tr>
+<tr><td>S</td><td>[[skills|Skills]]</td></tr>
 <tr><td>Space</td><td>[[dodge|Dodge]] towards the mouse</td></tr>
 <tr><td>Q and W</td><td>Life and mana [[life|potion]]</td></tr>
 <tr><td>I</td><td>Inventory</td></tr>

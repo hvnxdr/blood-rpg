@@ -1,0 +1,62 @@
+/// Skill pictures, drawn by code into a 20 by 20 square.
+namespace rpg.icons
+
+priv fn spot(x: i64, y: i64, u: f32, v: f32) -> (f32, f32) { (x.to_f32() + u, y.to_f32() + v) }
+
+pub fn skill(mut c: rpg.gfx.Canvas, x: i64, y: i64, s: rpg.skills.Skill) {
+    let full: u32 = 256
+    match s {
+        .Leap => {
+            c.rect(x, y, 20, 20, 0x3a2414)
+            // An arc over the floor, coming down on a burst.
+            for i in 0..14i64 {
+                let t = i.to_f32() / 13.0
+                c.rect(x + 2 + i, y + 12 - ((t * 3.14).sin() * 9.0).to_i64(), 2, 2, 0xffd890)
+            }
+            c.ellipse(x + 15, y + 16, 5, 3, 0xff9040, full)
+            c.rect(x + 1, y + 17, 18, 1, 0x8a6a44)
+        },
+        .WarCry => {
+            c.rect(x, y, 20, 20, 0x4a2810)
+            c.tri(spot(x, y, 3.0, 8.0), spot(x, y, 3.0, 13.0), spot(x, y, 9.0, 17.0), 0xffc060, full)
+            c.tri(spot(x, y, 3.0, 8.0), spot(x, y, 9.0, 17.0), spot(x, y, 9.0, 4.0), 0xffc060, full)
+            for i in 0..3i64 { c.rect(x + 11 + i * 3, y + 8 - i * 2, 1, 5 + i * 4, 0xffe8b0) }
+        },
+        .Firebolt => {
+            c.rect(x, y, 20, 20, 0x401410)
+            c.tri(spot(x, y, 2.0, 17.0), spot(x, y, 9.0, 6.0), spot(x, y, 15.0, 12.0), 0xc83018, full)
+            c.ellipse(x + 13, y + 8, 6, 6, 0xff6020, full)
+            c.ellipse(x + 14, y + 7, 3, 3, 0xffe090, full)
+        },
+        .FrostNova => {
+            c.rect(x, y, 20, 20, 0x102848)
+            c.rect(x + 9, y + 2, 2, 16, 0xb0e8ff)
+            c.rect(x + 2, y + 9, 16, 2, 0xb0e8ff)
+            for i in 0..11i64 {
+                c.rect(x + 4 + i, y + 4 + i, 2, 1, 0x70b8f0)
+                c.rect(x + 14 - i, y + 4 + i, 2, 1, 0x70b8f0)
+            }
+            c.rect(x + 8, y + 8, 4, 4, 0xffffff)
+        },
+        .Lightning => {
+            c.rect(x, y, 20, 20, 0x1c1c48)
+            c.tri(spot(x, y, 12.0, 1.0), spot(x, y, 4.0, 11.0), spot(x, y, 11.0, 11.0), 0xe0e8ff, full)
+            c.tri(spot(x, y, 9.0, 9.0), spot(x, y, 16.0, 9.0), spot(x, y, 7.0, 19.0), 0xa8c0ff, full)
+        },
+        .ShadowStep => {
+            c.rect(x, y, 20, 20, 0x1c1030)
+            c.ellipse(x + 6, y + 6, 2, 2, 0x5a3a90, full)
+            c.rect(x + 4, y + 8, 4, 8, 0x5a3a90)
+            c.ellipse(x + 13, y + 6, 3, 3, 0xb890ff, full)
+            c.rect(x + 11, y + 8, 5, 9, 0xb890ff)
+            c.rect(x + 17, y + 3, 1, 9, 0xffffff)
+        },
+        .FireTrap => {
+            c.rect(x, y, 20, 20, 0x301810)
+            c.ellipse(x + 10, y + 14, 9, 5, 0x181010, full)
+            c.ring(x + 10, y + 14, 9, 5, 0xff8030, full)
+            c.tri(spot(x, y, 6.0, 14.0), spot(x, y, 14.0, 14.0), spot(x, y, 10.0, 2.0), 0xff7020, full)
+            c.tri(spot(x, y, 8.0, 14.0), spot(x, y, 12.0, 14.0), spot(x, y, 10.0, 7.0), 0xffe080, full)
+        },
+    }
+}

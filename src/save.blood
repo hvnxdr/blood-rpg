@@ -2,7 +2,7 @@
 /// through one `Save`, so they always give the same hero on the same floor.
 namespace rpg.save
 
-const VERSION: i64 = 1
+const VERSION: i64 = 2
 const FILE: str = "save.json"
 
 @derive(std.Json)
@@ -25,13 +25,65 @@ pub struct Save {
     pub mana_potions: i64 = rpg.sim.MANA_POTIONS
     pub bag: Vec<rpg.items.Item> = []
     pub worn: Vec<Option<rpg.items.Item>> = []
+    pub skill_points: i64 = 0
+    /// One entry per skill, in `rpg.skills.index` order. Zero means not learned.
+    pub ranks: Vec<i64> = []
+    /// The skill on the right button.
+    pub picked: u64 = 0
+}
+
+/// Version 1, from before there were skills.
+@derive(std.Json)
+struct First {
+    version: i64
+    seed: u64
+    floor: i64
+    kills: i64
+    seconds: i64
+    level: i64
+    xp: i64
+    points: i64
+    strength: i64
+    dexterity: i64
+    vitality: i64
+    energy: i64
+    gold: i64
+    life_potions: i64
+    mana_potions: i64
+    bag: Vec<rpg.items.Item>
+    worn: Vec<Option<rpg.items.Item>>
+}
+
+/// Those heroes knew one spell, and are owed a skill point for every level since.
+priv fn First.upgrade(f: First) -> Save {
+    let ranks = no_ranks()
+    let bolt = rpg.skills.index(.Firebolt)
+    ranks[bolt] = 1
+    Save {
+        seed: f.seed, floor: f.floor, kills: f.kills, seconds: f.seconds, level: f.level, xp: f.xp, points: f.points,
+        strength: f.strength, dexterity: f.dexterity, vitality: f.vitality, energy: f.energy, gold: f.gold,
+        life_potions: f.life_potions, mana_potions: f.mana_potions, bag: f.bag.clone(), worn: f.worn.clone(),
+        skill_points: (f.level - 1) * rpg.skills.POINTS_PER_LEVEL, ranks: move ranks, picked: bolt,
+    }
+}
+
+pub fn no_ranks() -> Vec<i64> { Vec.filled(rpg.skills.SKILLS, 0i64) }
+
+/// Read a save of any version. Says nothing about whether its numbers make sense.
+priv fn parse(text: str) -> Option<Save> {
+    if (try std.json.decode<Save>(text)).ok() is .Some(s) && s.version == VERSION { return .Some(s.clone()) }
+    if (try std.json.decode<First>(text)).ok() is .Some(f) && f.version == 1 { return .Some(f.upgrade()) }
+    .None
 }
 
 /// A new hero at the top of a new crypt.
-pub fn fresh(seed: u64) -> Save {
-    let s = Save { seed }
-    s.worn.push(.Some(rpg.items.starter_sword()))
-    for _ in 1..rpg.items.SLOTS { s.worn.push(.None) }
+pub fn fresh(seed: u64, start: rpg.skills.Start) -> Save {
+    let k = rpg.skills.kit(start)
+    let s = Save { seed, strength: k.strength, dexterity: k.dexterity, vitality: k.vitality, energy: k.energy, ranks: no_ranks() }
+    s.picked = rpg.skills.index(k.skill)
+    s.ranks[s.picked] = 1
+    for _ in 0..rpg.items.SLOTS { s.worn.push(.None) }
+    for it in k.gear { s.worn[rpg.items.slot_index(it.slot)] = .Some(it.clone()) }
     s
 }
 
@@ -49,6 +101,10 @@ priv fn Save.sound(s: Save) -> bool {
         if n < 1 || n > 1_000_000 { return false }
     }
     if s.worn.len() != rpg.items.SLOTS || s.bag.len() > rpg.sim.BAG { return false }
+    if s.skill_points < 0 || s.skill_points > 1_000_000 || s.ranks.len() != rpg.skills.SKILLS || s.picked >= rpg.skills.SKILLS { return false }
+    for n in s.ranks {
+        if n < 0 || n > rpg.skills.MOST_RANKS { return false }
+    }
     if s.life_potions > rpg.sim.POTIONS || s.mana_potions > rpg.sim.POTIONS { return false }
     for i in 0..s.worn.len() {
         if s.worn[i] is .Some(it) {
@@ -76,7 +132,7 @@ pub fn load(dir: str) -> Found needs { std.sys.Fs } {
         std.sys.IoError { kind, .. } => return if kind is .NotFound { .Nothing } else { .Locked },
         std.Malformed { .. } => "",
     }
-    if (try std.json.decode<Save>(text)).ok() is .Some(s) && s.sound() { return Found.Hero(s.clone()) }
+    if parse(text) is .Some(s) && s.sound() { return Found.Hero(s.clone()) }
     if (try std.sys.Fs.rename(path, "$path.broken")).is_ok() { .Broken } else { .Locked }
 }
 

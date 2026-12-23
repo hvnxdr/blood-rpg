@@ -2,7 +2,7 @@
 namespace rpg.app
 
 @derive(Copy, Eq)
-pub enum Key { Bag, Sheet, Map, Life, Mana, Dodge, Enter, Escape, Pause, Up, Down }
+pub enum Key { Bag, Sheet, Map, Life, Mana, Dodge, Skills, Slot { n: u64 }, Enter, Escape, Pause, Up, Down, Left, Right }
 
 @derive(Copy)
 pub enum Input {
@@ -19,7 +19,7 @@ pub enum Input {
 
 /// A place on a panel that reacts to the mouse.
 @derive(Copy, Eq)
-pub enum Spot { None, Panel, Bag { at: u64 }, Worn { slot: u64 }, Plus { stat: u64 } }
+pub enum Spot { None, Panel, Bag { at: u64 }, Worn { slot: u64 }, Plus { stat: u64 }, Skill { at: u64 }, Raise { at: u64 }, Slot { at: u64 } }
 
 /// What the left button is holding on to.
 @derive(Copy, Eq)
@@ -40,6 +40,11 @@ pub struct App {
     pub bot: bool = false
     pub bag_open: bool = false
     pub sheet_open: bool = false
+    pub skills_open: bool = false
+    /// The screen where a new hero is chosen.
+    pub choosing: bool = false
+    /// True when there is a hero to go back to instead.
+    back: bool = false
     pub map_open: bool = true
     pub paused: bool = false
     pub help: bool = true
@@ -61,7 +66,7 @@ pub struct App {
     end_t: f32 = 0.0
 }
 
-pub fn App.new(seed: u64) -> App { App.load(rpg.save.fresh(seed)) }
+pub fn App.new(seed: u64) -> App { App.load(rpg.save.fresh(seed, .Sorcerer)) }
 
 pub fn App.load(move entry: rpg.save.Save) -> App {
     let game = rpg.sim.Game.load(entry.clone())
@@ -69,10 +74,24 @@ pub fn App.load(move entry: rpg.save.Save) -> App {
     App { game: move game, fx: rpg.fx.Fx.new(), scene: rpg.scene.Scene.new(), sound: rpg.sfx.Mixer.new(), entry: move entry, cam }
 }
 
-/// Give up this hero and start again from the first floor.
-priv fn App.restart(mut a: App) {
-    a.entry = rpg.save.fresh(std.rand.splitmix_mix(a.entry.seed ^ 1) % 1_000_000)
+/// Go to the screen that chooses a new hero. The old one is kept until that is done.
+pub fn App.choose_hero(mut a: App) {
+    a.choosing = true
+    a.back = true
+    a.paused = false
+    a.pick = 0
+}
+
+/// Give up this hero, if there is one, and start again from the first floor.
+priv fn App.restart(mut a: App, start: rpg.skills.Start) {
+    let seed = if a.back { std.rand.splitmix_mix(a.entry.seed ^ 1) % 1_000_000 } else { a.entry.seed }
+    a.entry = rpg.save.fresh(seed, start)
     a.unsaved = true
+    a.choosing = false
+    a.back = true
+    a.bag_open = false
+    a.sheet_open = false
+    a.skills_open = false
     a.enter()
 }
 
@@ -131,7 +150,7 @@ priv fn App.choose(mut a: App, line: u64) {
     match line {
         0 => a.paused = false,
         1 => a.help = true,
-        2 => if a.sure { a.restart() } else { a.sure = true },
+        2 => if a.sure { a.choose_hero() } else { a.sure = true },
         _ => a.quit = true,
     }
 }
@@ -169,7 +188,7 @@ priv fn App.draw_menu(a: App, mut c: rpg.gfx.Canvas) {
         c.rect(MENU_X, y, MENU_W, 20, if on { 0x5a4020 } else { 0x241c16 })
         c.frame(MENU_X, y, MENU_W, 20, if on { 0xb08c50 } else { 0x4a3a28 })
         let sure = i == 2 && a.sure
-        c.text_mid(320, y + 6, if sure { "Lose this hero for good?" } else { MENU[i] }, if sure { 0xff6040 } else if on { 0xffe8a0 } else { 0xb8a888 }, 1)
+        c.text_mid(320, y + 6, if sure { "Replace this hero?" } else { MENU[i] }, if sure { 0xff6040 } else if on { 0xffe8a0 } else { 0xb8a888 }, 1)
     }
     c.text_mid(320, 250, if a.saved { "Saved at the start of floor ${a.game.floor}" } else { "This hero is not being saved" }, 0x9a8460, 1)
 }
@@ -179,11 +198,19 @@ pub fn App.input(mut a: App, i: Input) {
     if i is .Mouse { x, y } {
         a.mouse_x = x
         a.mouse_y = y
-        if a.menu_at() is .Some(line) { a.point(line) }
+        if a.choosing {
+            if a.card_at() is .Some(i) { a.pick = i }
+        } else if a.menu_at() is .Some(line) {
+            a.point(line)
+        }
         return
     }
     if i is .Shift(down) {
         a.shift = down
+        return
+    }
+    if a.choosing {
+        a.choose_input(i)
         return
     }
     if a.paused {
@@ -211,6 +238,8 @@ pub fn App.input(mut a: App, i: Input) {
         .Press(key) => match key {
             .Bag => a.bag_open = !a.bag_open,
             .Sheet => a.sheet_open = !a.sheet_open,
+            .Skills => a.skills_open = !a.skills_open,
+            .Slot(n) => a.pick_skill(n),
             .Map => a.map_open = !a.map_open,
             .Life => a.game.command(.DrinkLife),
             .Mana => a.game.command(.DrinkMana),
@@ -219,11 +248,12 @@ pub fn App.input(mut a: App, i: Input) {
                 a.game.command(.Dodge { x: w.0, y: w.1 })
             },
             .Pause => a.pause(),
-            .Up | .Down => {},
+            .Up | .Down | .Left | .Right => {},
             .Enter => if a.game.phase != .Playing && a.end_t > 0.8 { if a.game.phase == .Dead { a.enter() } else { a.descend() } } else {},
             .Escape => {
-                if a.bag_open || a.sheet_open {
+                if a.bag_open || a.sheet_open || a.skills_open {
                     a.bag_open = false
+                    a.skills_open = false
                     a.sheet_open = false
                 } else if a.help {
                     a.help = false
@@ -251,6 +281,14 @@ priv fn App.click(mut a: App) {
             a.game.command(.Spend(match stat { 0 => .Strength, 1 => .Dexterity, 2 => .Vitality, _ => .Energy }))
             return
         },
+        .Raise(at) => {
+            a.game.command(.Learn(rpg.skills.skill_at(at)))
+            return
+        },
+        .Skill(at) | .Slot(at) => {
+            a.pick_skill(at)
+            return
+        },
         .Panel => return,
         .None => {},
     }
@@ -272,6 +310,12 @@ priv fn App.click(mut a: App) {
         let w = a.cam.world(a.mouse_x, a.mouse_y)
         a.game.command(.MoveTo { x: w.0, y: w.1 })
     }
+}
+
+/// Put a skill on the right button, or show where to learn it.
+priv fn App.pick_skill(mut a: App, at: u64) {
+    let s = rpg.skills.skill_at(at)
+    if a.game.hero.rank(s) > 0 { a.game.command(.Pick(s)) } else { a.skills_open = true }
 }
 
 priv fn App.stand_and_swing(mut a: App) {
@@ -299,7 +343,9 @@ priv fn App.hold(mut a: App) {
         },
         _ => {},
     }
-    if a.right && a.game.hero.act == .Ready {
+    // While the skill recovers, a held button waits for it.
+    let waiting = a.game.hero.wait(a.game.hero.picked) > 0.0
+    if a.right && a.game.hero.act == .Ready && !waiting {
         if a.hover_mon != 0 {
             if a.game.find(a.hover_mon) is .Some(i) {
                 let x = a.game.mons[i].x
@@ -317,7 +363,8 @@ priv fn App.hold(mut a: App) {
 /// One step of `rpg.sim.DT` seconds.
 pub fn App.tick(mut a: App) {
     a.ticks += 1
-    if a.paused { return }
+    if a.choosing { a.time += rpg.sim.DT }
+    if a.paused || a.choosing { return }
     a.time += rpg.sim.DT
     if a.bot && a.ticks % 6 == 0 { rpg.bot.play(mut a.game) }
     a.hold()
@@ -345,7 +392,7 @@ pub fn App.tick(mut a: App) {
     if a.game.phase != .Playing { a.end_t += rpg.sim.DT }
     if a.game.phase == .Cleared && a.end_t > 1.6 { a.descend() }
     // The bot would die the same way again, so it starts over.
-    if a.bot && a.game.phase == .Dead && a.end_t > 4.0 { a.restart() }
+    if a.bot && a.game.phase == .Dead && a.end_t > 4.0 { a.restart(rpg.skills.start_at(a.entry.seed / 7 % rpg.skills.STARTS)) }
     a.find_hover()
 }
 
@@ -444,6 +491,17 @@ pub fn App.spot(a: App) -> Spot {
         }
         return .Panel
     }
+    if a.skills_open && in_box(mx, my, SKILL_X, SKILL_Y, SKILL_W, SKILL_H) {
+        for i in 0..rpg.skills.SKILLS {
+            let y = skill_row(i)
+            if in_box(mx, my, SKILL_X + SKILL_W - 26, y + 3, 16, 15) && a.game.hero.can_learn(rpg.skills.skill_at(i)) { return Spot.Raise(i) }
+            if in_box(mx, my, SKILL_X + 8, y, SKILL_W - 16, 30) { return Spot.Skill(i) }
+        }
+        return .Panel
+    }
+    for i in 0..rpg.skills.SKILLS {
+        if in_box(mx, my, slot_x(i), SLOT_Y, 22, 22) { return Spot.Slot(i) }
+    }
     if my > 340 && mx > 190 && mx < 450 { return .Panel }
     .None
 }
@@ -516,8 +574,14 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
     let need = rpg.sim.xp_needed(h.level)
     c.rect(344, 348, 98, 5, 0x0c0a08)
     c.rect(345, 349, 96 * h.xp / need, 3, 0xd8a838)
-    if h.points > 0 && !a.sheet_open {
-        c.text_mid(320, 326, "${h.points} points to spend - press C", if (a.time * 4.0).sin() > 0.0 { 0xffe070 } else { 0xb89838 }, 1)
+    a.skill_bar(mut c)
+    let owed = if h.points > 0 && !a.sheet_open { "${h.points} attribute points - press C" } else { "" }
+    if h.skill_points > 0 && !a.skills_open {
+        if owed.len() > 0 { owed.push("    ") }
+        owed.push(if h.skill_points == 1 { "1 skill point - press S" } else { "${h.skill_points} skill points - press S" })
+    }
+    if owed.len() > 0 {
+        c.text_mid(320, 302, owed, if (a.time * 4.0).sin() > 0.0 { 0xffe070 } else { 0xb89838 }, 1)
     }
 
     // What the mouse is on.
@@ -548,6 +612,32 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
         }
     }
     if a.fx.notice_t > 0.0 { c.text_mid(320, 76, a.fx.notice, 0xffe0a0, 2) }
+}
+
+const SLOT_Y: i64 = 313
+
+priv fn slot_x(i: u64) -> i64 { 236 + i.to_i64() * 24 }
+
+/// Every skill, always under the same number key. Ones not learned yet are dark.
+priv fn App.skill_bar(a: App, mut c: rpg.gfx.Canvas) {
+    let h = a.game.hero
+    for i in 0..rpg.skills.SKILLS {
+        let s = rpg.skills.skill_at(i)
+        let x = slot_x(i)
+        let known = h.rank(s) > 0
+        c.rect(x, SLOT_Y, 22, 22, 0x181310)
+        rpg.icons.skill(mut c, x + 1, SLOT_Y + 1, s)
+        if !known {
+            c.shade(x, SLOT_Y, 22, 22, 0x0a0808, 205u32)
+        } else {
+            let left = h.wait(s) / std.f32.max(rpg.skills.spec(s).wait, 0.01)
+            c.shade(x, SLOT_Y, 22, (22.0 * std.f32.min(left, 1.0)).to_i64(), 0x000000, 170u32)
+            if h.mana < h.cost(s) { c.shade(x, SLOT_Y, 22, 22, 0x102060, 130u32) }
+        }
+        let on = known && h.picked == s
+        c.frame(x, SLOT_Y, 22, 22, if on { 0xffd860 } else if a.spot() == Spot.Slot(i) { 0xb08c50 } else { 0x4a3a28 })
+        let _ = c.text(x + 2, SLOT_Y + 13, "${i + 1}", if on { 0xffe8a0 } else if known { 0xd0c4ac } else { 0x5a4c3a }, 1)
+    }
 }
 
 /// The floor plan seen so far, drawn over the play field.
@@ -661,8 +751,8 @@ priv fn App.sheet_panel(a: App, mut c: rpg.gfx.Canvas) {
     let x = SHEET_X + 14
     window(mut c, SHEET_X, SHEET_Y, SHEET_W, SHEET_H)
     c.text_mid(SHEET_X + SHEET_W / 2, SHEET_Y + 8, "Character", 0xe8c878, 1)
-    let _ = c.text(x, SHEET_Y + 26, "Level ${h.level}", 0xf0e8d8, 1)
-    let _ = c.text(x + 70, SHEET_Y + 26, "XP ${h.xp}/${rpg.sim.xp_needed(h.level)}", 0xb8a888, 1)
+    let _ = c.text(x, SHEET_Y + 26, "Level ${h.level} ${rpg.skills.title(h.ranks)}", 0xf0e8d8, 1)
+    let _ = c.text(x + 88, SHEET_Y + 26, "XP ${h.xp}/${rpg.sim.xp_needed(h.level)}", 0xb8a888, 1)
     let _ = c.text(x, SHEET_Y + 42, "Points to spend: ${h.points}", if h.points > 0 { 0xffe070 } else { 0x7a6a54 }, 1)
     let names: [str; 4] = ["Strength", "Dexterity", "Vitality", "Energy"]
     let base: [i64; 4] = [h.strength, h.dexterity, h.vitality, h.energy]
@@ -682,7 +772,7 @@ priv fn App.sheet_panel(a: App, mut c: rpg.gfx.Canvas) {
         "Damage  ${s.dmg_min}-${s.dmg_max}",
         "Attacks per second  ${speed / 100}.${speed / 10 % 10}",
         "Critical chance  ${s.crit}%",
-        "Blood Bolt  ${s.spell_min}-${s.spell_max}",
+        "Spell damage  ${s.spell_min}-${s.spell_max}",
         "Armor  ${s.armor} (stops ${s.armor * 100 / (rpg.sim.ARMOR_HALF.to_i64() + s.armor)}%)",
         "Life per hit  ${s.leech}",
         "Life  ${s.life.to_i64()}   Mana  ${s.mana.to_i64()}",
@@ -691,8 +781,188 @@ priv fn App.sheet_panel(a: App, mut c: rpg.gfx.Canvas) {
     for i in 0..8u64 { let _ = c.text(x, SHEET_Y + 134 + i.to_i64() * 13, lines[i], 0xb8a888, 1) }
 }
 
+const SKILL_X: i64 = 192
+const SKILL_Y: i64 = 6
+const SKILL_W: i64 = 246
+const SKILL_H: i64 = 290
+
+/// Top of a skill's row: three headed groups, one under another.
+priv fn skill_row(i: u64) -> i64 {
+    let heads: i64 = match rpg.skills.spec(rpg.skills.skill_at(i)).path { .Might => 1, .Sorcery => 2, .Cunning => 3 }
+    SKILL_Y + 20 + heads * 15 + i.to_i64() * 32
+}
+
+priv fn App.skill_panel(a: App, mut c: rpg.gfx.Canvas) {
+    let h = a.game.hero
+    let mid = SKILL_X + SKILL_W / 2
+    window(mut c, SKILL_X, SKILL_Y, SKILL_W, SKILL_H)
+    let _ = c.text(SKILL_X + 10, SKILL_Y + 8, "Skills", 0xe8c878, 1)
+    let left = "Points to spend: ${h.skill_points}"
+    let _ = c.text(SKILL_X + SKILL_W - 10 - rpg.gfx.text_width(left, 1), SKILL_Y + 8, left, if h.skill_points > 0 { 0xffe070 } else { 0x7a6a54 }, 1)
+    let spot = a.spot()
+    for i in 0..rpg.skills.SKILLS {
+        let s = rpg.skills.skill_at(i)
+        let q = rpg.skills.spec(s)
+        let y = skill_row(i)
+        if i == 0 || rpg.skills.spec(rpg.skills.skill_at(i - 1)).path != q.path {
+            c.rect(SKILL_X + 10, y - 6, SKILL_W - 20, 1, 0x4a3a28)
+            let head = "${rpg.skills.path_name(q.path)}  ${rpg.skills.points_in(h.ranks, q.path)}"
+            let w = rpg.gfx.text_width(head, 1) + 8
+            c.rect(mid - w / 2, y - 10, w, 9, 0x14100e)
+            c.text_mid(mid, y - 10, head, 0xc8a868, 1)
+        }
+        let rank = h.rank(s)
+        if spot == Spot.Skill(i) || spot == Spot.Raise(i) { c.rect(SKILL_X + 8, y, SKILL_W - 16, 30, 0x2a2018) }
+        rpg.icons.skill(mut c, SKILL_X + 12, y + 5, s)
+        if rank == 0 { c.shade(SKILL_X + 12, y + 5, 20, 20, 0x0a0808, 160u32) }
+        c.frame(SKILL_X + 11, y + 4, 22, 22, if rank > 0 && h.picked == s { 0xffd860 } else { 0x4a3a28 })
+        let x = SKILL_X + 40
+        let end = c.text(x, y + 6, q.name, if rank > 0 { 0xf0e8d8 } else { 0x8a7c68 }, 1)
+        let _ = c.text(end + 6, y + 6, if rank > 0 { "Rank $rank" } else if rpg.skills.points_in(h.ranks, q.path) < q.needs { "Needs ${q.needs} ${rpg.skills.path_name(q.path)}" } else { "" }, 0xc8a868, 1)
+        let _ = c.text(x, y + 17, q.says, 0x9a8c78, 1)
+        if h.can_learn(s) {
+            c.rect(SKILL_X + SKILL_W - 26, y + 3, 16, 15, if spot == Spot.Raise(i) { 0xb08030 } else { 0x5a4020 })
+            c.text_mid(SKILL_X + SKILL_W - 17, y + 7, "+", 0xffe8a0, 1)
+        }
+    }
+}
+
+priv fn spell_line(t: rpg.sim.Stats, k: i64, percent: i64) -> str {
+    "Damage ${t.spell_min * k / 100 * percent / 100}-${t.spell_max * k / 100 * percent / 100}"
+}
+
+priv fn blow_line(t: rpg.sim.Stats, k: i64, fifths: i64) -> str {
+    let f = fifths * k / 100
+    "Damage ${t.dmg_min * f / 5}-${t.dmg_max * f / 5}"
+}
+
+/// What a skill does at a rank, in numbers.
+pub fn skill_lines(h: rpg.sim.Hero, s: rpg.skills.Skill, rank: i64) -> Vec<str> {
+    let t = h.stats()
+    let k = rpg.skills.strength(rank)
+    let out: Vec<str> = match s {
+        .Leap => [blow_line(t, k, rpg.skills.LEAP_FIFTHS), "Nothing can hurt you in the air"],
+        .WarCry => ["Lasts ${tenths(rpg.skills.cry_time(rank))} seconds", "You take ${(rpg.skills.CRY_GUARD * 100.0).to_i64()}% less damage"],
+        .Firebolt => [spell_line(t, k, 100)],
+        .FrostNova => [spell_line(t, k, rpg.skills.NOVA_PERCENT), "Freezes for ${tenths(rpg.skills.nova_time(rank))} seconds"],
+        .Lightning => [spell_line(t, k, rpg.skills.ZAP_PERCENT), "Hits up to ${rpg.skills.zap_targets(rank)} enemies"],
+        .ShadowStep => ["Next hit within ${tenths(rpg.skills.STEP_TIME)} seconds crits", "and deals ${rpg.skills.STEP_PERCENT * k / 100}% damage"],
+        .FireTrap => [blow_line(t, k, rpg.skills.TRAP_FIFTHS), "Up to ${rpg.skills.TRAPS} at a time"],
+    }
+    out
+}
+
+priv fn tenths(x: f32) -> str {
+    let n = (x * 10.0 + 0.5).to_i64()
+    if n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" }
+}
+
+priv fn App.skill_tip(a: App, mut c: rpg.gfx.Canvas, at: u64) {
+    let h = a.game.hero
+    let s = rpg.skills.skill_at(at)
+    let q = rpg.skills.spec(s)
+    let rank = h.rank(s)
+    let lines: Vec<(str, u32)> = [(q.name.clone(), 0xffe0a0), (q.says.clone(), 0x9a8c78)]
+    if q.wait > 0.0 { lines.push(("Ready again after ${tenths(q.wait)} seconds", 0x9a8c78)) }
+    if rank > 0 {
+        lines.push(("Rank $rank: ${rpg.skills.cost(s, rank).to_i64()} mana", 0xc8a868))
+        for l in skill_lines(h, s, rank) { lines.push((l.clone(), 0xd8d0c0)) }
+    }
+    if rank < rpg.skills.MOST_RANKS {
+        lines.push(("Rank ${rank + 1}: ${rpg.skills.cost(s, rank + 1).to_i64()} mana", 0xc8a868))
+        for l in skill_lines(h, s, rank + 1) { lines.push((l.clone(), 0x9a8c78)) }
+    }
+    let w: i64 = 0
+    for l in lines { w = std.num.max(w, rpg.gfx.text_width(l.0, 1)) }
+    w += 14
+    let tall = 10 + lines.len().to_i64() * 11
+    let x = if a.skills_open { SKILL_X + SKILL_W + 4 } else { std.num.clamp(a.mouse_x.to_i64() - w / 2, 4, rpg.gfx.W - w - 4) }
+    let y = if a.skills_open { std.num.clamp(a.mouse_y.to_i64() - 20, 4, 334 - tall) } else { SLOT_Y - tall - 4 }
+    c.shade(x, y, w, tall, 0x0a0808, 244u32)
+    c.frame(x, y, w, tall, 0x6a5234)
+    for i in 0..lines.len() { let _ = c.text(x + 7, y + 6 + i.to_i64() * 11, lines[i].0, lines[i].1, 1) }
+}
+
+// ---- Choosing a hero ----
+
+const CARD_W: i64 = 192
+const CARD_H: i64 = 262
+const CARD_Y: i64 = 58
+
+priv fn card_x(i: u64) -> i64 { 20 + i.to_i64() * 204 }
+
+priv fn App.card_at(a: App) -> Option<u64> {
+    for i in 0..rpg.skills.STARTS {
+        if in_box(a.mouse_x.to_i64(), a.mouse_y.to_i64(), card_x(i), CARD_Y, CARD_W, CARD_H) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn App.choose_input(mut a: App, i: Input) {
+    match i {
+        .LeftDown => if a.card_at() is .Some(n) { a.restart(rpg.skills.start_at(n)) } else {},
+        .Press(key) => match key {
+            .Left => a.pick = (a.pick + rpg.skills.STARTS - 1) % rpg.skills.STARTS,
+            .Right => a.pick = (a.pick + 1) % rpg.skills.STARTS,
+            .Slot(n) => if n < rpg.skills.STARTS { a.pick = n } else {},
+            .Enter => a.restart(rpg.skills.start_at(a.pick)),
+            .Escape => if a.back {
+                a.choosing = false
+                a.pause()
+            } else {},
+            _ => {},
+        },
+        _ => {},
+    }
+}
+
+priv fn App.draw_choice(mut a: App, mut c: rpg.gfx.Canvas) {
+    c.clear(0x0a0807)
+    c.text_mid(320, 14, "Choose your hero", 0xffe0a0, 3)
+    c.text_mid(320, 42, "This is only a head start. Every hero can learn every skill.", 0x9a8c78, 1)
+    for i in 0..rpg.skills.STARTS {
+        let k = rpg.skills.kit(rpg.skills.start_at(i))
+        let q = rpg.skills.spec(k.skill)
+        let on = a.pick == i
+        let x = card_x(i)
+        let mid = x + CARD_W / 2
+        window(mut c, x, CARD_Y, CARD_W, CARD_H)
+        if on { c.frame(x, CARD_Y, CARD_W, CARD_H, 0xffd860) }
+        c.ellipse(mid, CARD_Y + 94, 60, 26, 0xb06830, if on { 120u32 } else { 50u32 })
+        c.ellipse(mid, CARD_Y + 94, 24, 10, 0, 150u32)
+        let model = rpg.sim.Hero { x: 0.0, y: 0.0, ranks: rpg.save.no_ranks() }
+        let first = rpg.skills.index(k.skill)
+        model.ranks[first] = 1
+        for it in k.gear { model.worn.push(.Some(it.clone())) }
+        a.scene.fig.begin(0.9, 1.9, 0.0)
+        rpg.figure.hero(mut a.scene.fig, rpg.figure.Pose { time: a.time + i.to_f32() }, rpg.scene.outfit(model))
+        a.scene.fig.draw(mut c, mid, CARD_Y + 94, 0, if on { 0 } else { 90 }, 0x080606)
+        c.text_mid(mid, CARD_Y + 116, k.name, if on { 0xffe8a0 } else { 0xc8b898 }, 2)
+        c.text_mid(mid, CARD_Y + 134, "Path of ${rpg.skills.path_name(q.path)}", 0xc8a868, 1)
+        c.frame(x + 13, CARD_Y + 149, 22, 22, 0x6a5234)
+        rpg.icons.skill(mut c, x + 14, CARD_Y + 150, k.skill)
+        let _ = c.text(x + 42, CARD_Y + 151, q.name, 0xf0e8d8, 1)
+        let _ = c.text(x + 42, CARD_Y + 162, "Right click to use", 0x7a6a54, 1)
+        let _ = c.text(x + 14, CARD_Y + 178, q.says, 0x9a8c78, 1)
+        let line = CARD_Y + 196
+        for n in 0..k.gear.len() { let _ = c.text(x + 14, line + n.to_i64() * 11, k.gear[n].name, 0xd8d0c0, 1) }
+        let _ = c.text(x + 14, line + 28, "Strength ${k.strength}", 0xb8a888, 1)
+        let _ = c.text(x + 104, line + 28, "Dexterity ${k.dexterity}", 0xb8a888, 1)
+        let _ = c.text(x + 14, line + 40, "Vitality ${k.vitality}", 0xb8a888, 1)
+        let _ = c.text(x + 104, line + 40, "Energy ${k.energy}", 0xb8a888, 1)
+    }
+    c.text_mid(320, 332, if a.back { "Your current hero will be lost. Esc goes back." } else { "Click a hero, or use the arrow keys and Enter" }, if a.back { 0xff6040 } else { 0x9a8460 }, 1)
+}
+
 priv fn App.tooltip(a: App, mut c: rpg.gfx.Canvas) {
     let spot = a.spot()
+    match spot {
+        .Skill(at) | .Raise(at) | .Slot(at) => {
+            a.skill_tip(mut c, at)
+            return
+        },
+        _ => {},
+    }
     let it: Option<rpg.items.Item> = match spot {
         .Bag(i) => a.game.hero.bag.get_cloned(i),
         .Worn(i) => a.game.hero.worn[i].clone(),
@@ -742,19 +1012,19 @@ priv fn App.end_screen(a: App, mut c: rpg.gfx.Canvas) {
 }
 
 priv fn help_box(mut c: rpg.gfx.Canvas) {
-    window(mut c, 200, 74, 240, 172)
-    c.text_mid(320, 84, "Blood RPG", 0xe04030, 2)
-    let left: [str; 9] = ["Left click", "Shift + click", "Right click", "Space", "Q / W", "I / C", "Tab", "Esc / P", "F11"]
-    let right: [str; 9] = [
-        "Move, attack, pick up", "Attack without moving", "Blood Bolt (uses mana)", "Dodge towards the mouse",
-        "Life / mana potion", "Inventory / character", "Map", "Pause: resume or quit", "Full screen",
+    window(mut c, 200, 68, 240, 190)
+    c.text_mid(320, 78, "Blood RPG", 0xe04030, 2)
+    let left: [str; 10] = ["Left click", "Shift + click", "Right click", "1 to 7", "Space", "Q / W", "I / C / S", "Tab", "Esc / P", "F11"]
+    let right: [str; 10] = [
+        "Move, attack, pick up", "Attack without moving", "Use your skill (costs mana)", "Choose that skill", "Dodge towards the mouse",
+        "Life / mana potion", "Inventory / character / skills", "Map", "Pause: resume or quit", "Full screen",
     ]
-    for i in 0..9u64 {
-        let y = 108 + i.to_i64() * 12
+    for i in 0..10u64 {
+        let y = 102 + i.to_i64() * 12
         let _ = c.text(214, y, left[i], 0xe8c878, 1)
         let _ = c.text(292, y, right[i], 0xd8d0c0, 1)
     }
-    c.text_mid(320, 226, "Kill the Warden and take the stair down", 0xa0c8ff, 1)
+    c.text_mid(320, 236, "Kill the Warden and take the stair down", 0xa0c8ff, 1)
 }
 
 /// The camera to draw with, screen shake included.
@@ -768,12 +1038,17 @@ pub fn App.view(mut a: App) -> rpg.scene.Camera {
 }
 
 pub fn App.draw(mut a: App, mut c: rpg.gfx.Canvas) {
+    if a.choosing {
+        a.draw_choice(mut c)
+        return
+    }
     let cam = a.view()
     a.scene.draw(mut c, a.game, a.fx, cam, a.time, a.hover_mon)
     if a.map_open { a.minimap(mut c) }
     a.hud(mut c)
     if a.bag_open { a.bag_panel(mut c) }
     if a.sheet_open { a.sheet_panel(mut c) }
+    if a.skills_open { a.skill_panel(mut c) }
     a.tooltip(mut c)
     if a.game.phase != .Playing { a.end_screen(mut c) }
     if a.paused { a.draw_menu(mut c) }

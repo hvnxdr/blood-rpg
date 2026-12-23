@@ -6,7 +6,8 @@ const USAGE: str = "usage: blood-rpg [--mute]           carry on with your saved
        blood-rpg --guide [FILE]     open the guide in your browser, or save it to FILE
        blood-rpg --simulate N       let the bot play N heroes and print how far they got
        blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
-                                    (--bag, --sheet and --menu open those)
+                                    (--bag, --sheet, --skills, --menu and --choose open those)
+       --as warrior|sorcerer|rogue  the kind of hero to use when a new one is made
 "
 
 struct Options {
@@ -23,6 +24,10 @@ struct Options {
     bag: bool = false
     menu: bool = false
     sheet: bool = false
+    skills: bool = false
+    choose: bool = false
+    /// The starting hero, when one was asked for.
+    start: Option<rpg.skills.Start> = .None
 }
 
 priv fn number(args: Vec<str>, i: u64) -> u64 fails { std.Malformed } {
@@ -54,6 +59,17 @@ priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
             o.bag = true
         } else if a == "--sheet" {
             o.sheet = true
+        } else if a == "--skills" {
+            o.skills = true
+        } else if a == "--choose" {
+            o.choose = true
+        } else if a == "--as" {
+            i += 1
+            if i >= args.len() { fail std.Malformed { at: i } }
+            for k in 0..rpg.skills.STARTS {
+                if std.text.lower(rpg.skills.kit(rpg.skills.start_at(k)).name) == args[i] { o.start = .Some(rpg.skills.start_at(k)) }
+            }
+            if o.start.is_none() { fail std.Malformed { at: i } }
         } else if a == "--seed" {
             i += 1
             o.seed = number(args, i)?
@@ -85,7 +101,7 @@ pub fn main() -> u8 {
         }
         if o.guide { return provide { rpg.sdl.Sdl } { guide(o.guide_to) } }
         if o.simulate > 0 {
-            let sent = try std.sys.Stdio.write_out(rpg.balance.report(if o.chosen { o.seed } else { 0 }, o.simulate))
+            let sent = try std.sys.Stdio.write_out(rpg.balance.report(if o.chosen { o.seed } else { 0 }, o.simulate, o.start ?? .Sorcerer))
             return if sent.is_ok() { 0 } else { 1 }
         }
         if o.shot.len() > 0 { return shot(o) }
@@ -133,12 +149,14 @@ priv fn guide(to: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Env, std.sys.Fs, std.s
 
 /// Run without a window and save the last frame.
 priv fn shot(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    let app = rpg.app.App.new(o.seed)
+    let app = rpg.app.App.load(rpg.save.fresh(o.seed, o.start ?? .Sorcerer))
     app.bot = o.secs > 0
     app.help = o.secs == 0
     for _ in 0..std.num.max(o.secs * 60, 30) { app.tick() }
     app.bag_open = o.bag
     app.sheet_open = o.sheet
+    app.skills_open = o.skills
+    if o.choose { app.choose_hero() }
     if o.menu { app.pause() }
     if o.bag { app.input(rpg.app.Input.Mouse { x: 470.0, y: 150.0 }) }
     let canvas = rpg.gfx.Canvas.new()
@@ -177,21 +195,25 @@ priv fn complain(what: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
 
 /// The saved hero, or a new one. The folder is where to save; without one, nothing is written.
 priv fn open_hero(o: Options) -> (rpg.app.App, Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let app = rpg.app.App.new(o.seed)
+    let app = rpg.app.App.load(rpg.save.fresh(o.seed, o.start ?? rpg.skills.start_at(o.seed % rpg.skills.STARTS)))
     app.bot = o.demo
     app.help = !o.demo
+    // A new player picks a hero first.
+    app.choosing = !o.demo && o.start.is_none()
     if o.demo || o.chosen { return (move app, .None) }
     let .Some(dir) = folder("XDG_DATA_HOME", ".local/share") else {
         std.sys.Stdio.eprintln("HOME is not set, so this hero will not be saved")
         return (move app, .None)
     }
-    app.unsaved = true
+    app.unsaved = !app.choosing
     match rpg.save.load(dir) {
         .Nothing => {},
         .Hero(save) => {
             app = rpg.app.App.load(save.clone())
             app.help = false
             app.saved = true
+            // Writes it again only in case this version stores it differently.
+            app.unsaved = true
             app.fx.say("Floor ${app.game.floor}")
         },
         .Broken => {

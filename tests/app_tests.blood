@@ -174,7 +174,18 @@ test "the pause menu resumes, restarts and quits" {
     press(mut a, .Enter)
     assert a.paused && a.entry.seed == seed
     press(mut a, .Enter)
-    assert !a.paused && a.entry.seed != seed && a.unsaved
+    // The old hero is safe until a new one is chosen.
+    assert a.choosing && !a.paused && a.entry.seed == seed && !a.unsaved
+    press(mut a, .Escape)
+    assert !a.choosing && a.paused && a.entry.seed == seed
+    press(mut a, .Down)
+    press(mut a, .Down)
+    press(mut a, .Enter)
+    press(mut a, .Enter)
+    press(mut a, .Right)
+    press(mut a, .Right)
+    press(mut a, .Enter)
+    assert !a.choosing && a.entry.seed != seed && a.unsaved && rpg.skills.title(a.game.hero.ranks) == "Rogue"
     a.pause()
     mouse(mut a, 320, 228)
     a.input(.LeftDown)
@@ -303,4 +314,44 @@ test "the hero, monsters and loot show as outlines behind a wall, and only there
     b.draw(mut c)
     assert count(c, rpg.scene.HERO_GHOST) == 0 && count(c, rpg.scene.MONSTER_GHOST) == 0
     for color in [rpg.scene.LIFE_GHOST, rpg.scene.MANA_GHOST, rpg.scene.GOLD_GHOST] { assert count(c, color) == 0 }
+}
+
+test "clicking a card starts that hero, and the first screen cannot be skipped" {
+    let a = rpg.app.App.new(3)
+    a.choosing = true
+    press(mut a, .Escape)
+    for _ in 0..30 { a.tick() }
+    assert a.choosing && a.game.time == 0.0
+    mouse(mut a, 100, 200)
+    a.input(.LeftDown)
+    assert !a.choosing && a.entry.seed == 3 && a.unsaved
+    assert rpg.skills.title(a.game.hero.ranks) == "Warrior" && a.game.hero.picked == .Leap
+    let c = rpg.gfx.Canvas.new()
+    a.choose_hero()
+    a.draw(mut c)
+}
+
+test "skills are learned in the panel and chosen by key or click" {
+    let a = rpg.app.App.new(3)
+    a.help = false
+    a.game.mons.clear()
+    // An unlearned one opens the panel instead.
+    press(mut a, rpg.app.Key.Slot(0))
+    assert a.skills_open && a.game.hero.picked == .Firebolt
+    a.game.hero.skill_points = 1
+    let c = rpg.gfx.Canvas.new()
+    a.draw(mut c)
+    mouse(mut a, 192 + 246 - 18, 6 + 20 + 15 + 9)
+    assert a.spot() == rpg.app.Spot.Raise(0)
+    a.input(.LeftDown)
+    a.input(.LeftUp)
+    assert a.game.hero.rank(.Leap) == 1 && a.game.hero.skill_points == 0
+    press(mut a, .Skills)
+    mouse(mut a, 236 + 5, 320)
+    a.input(.LeftDown)
+    a.input(.LeftUp)
+    assert a.game.hero.picked == .Leap && a.game.hero.goal == .None
+    a.draw(mut c)
+    press(mut a, rpg.app.Key.Slot(2))
+    assert a.game.hero.picked == .Firebolt
 }

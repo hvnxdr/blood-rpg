@@ -47,8 +47,13 @@ const REFUSE: u64 = 15
 const STEP: u64 = 16
 const GROWL: u64 = 17
 const DOOM: u64 = 18
+const ICE: u64 = 19
+const ZAP: u64 = 20
+const CRY: u64 = 21
+const BLINK: u64 = 22
+const CLIPS: u64 = 23
 
-const RECIPES: [Recipe; 19] = [
+const RECIPES: [Recipe; 23] = [
     Recipe { secs: 0.16, noise: 0.35, soft: 0.6, decay: 5.0 },
     Recipe { secs: 0.14, from: 190.0, to: 70.0, tone: 0.5, noise: 0.5, soft: 0.4, decay: 7.0 },
     Recipe { secs: 0.26, from: 260.0, to: 50.0, tone: 0.7, noise: 0.7, soft: 0.2, decay: 6.0 },
@@ -68,6 +73,10 @@ const RECIPES: [Recipe; 19] = [
     Recipe { secs: 0.06, noise: 0.16, soft: 0.85, decay: 6.0 },
     Recipe { secs: 0.4, from: 95.0, to: 60.0, tone: 0.4, noise: 0.2, soft: 0.85, decay: 3.0 },
     Recipe { secs: 1.8, from: 110.0, to: 32.0, tone: 0.8, noise: 0.3, soft: 0.8, decay: 2.5 },
+    Recipe { secs: 0.6, from: 1400.0, to: 500.0, tone: 0.25, noise: 0.3, soft: 0.1, decay: 4.0, then: 1.5 },
+    Recipe { secs: 0.28, from: 1100.0, to: 90.0, tone: 0.35, noise: 0.6, soft: 0.05, decay: 5.0 },
+    Recipe { secs: 0.6, from: 150.0, to: 210.0, tone: 0.7, noise: 0.25, soft: 0.7, decay: 2.5 },
+    Recipe { secs: 0.3, from: 900.0, to: 160.0, tone: 0.25, noise: 0.3, soft: 0.6, decay: 4.0 },
 ]
 
 priv fn cook(r: Recipe, mut rng: std.rand.Rng) -> Vec<f32> {
@@ -94,7 +103,7 @@ priv fn cook(r: Recipe, mut rng: std.rand.Rng) -> Vec<f32> {
 pub fn Mixer.new() -> Mixer {
     let rng = std.rand.seeded(5)
     let clips: Vec<Vec<f32>> = []
-    for i in 0..19u64 { clips.push(cook(RECIPES[i], mut rng)) }
+    for i in 0..CLIPS { clips.push(cook(RECIPES[i], mut rng)) }
     Mixer { clips: move clips, rng }
 }
 
@@ -127,6 +136,15 @@ pub fn Mixer.cue(mut m: Mixer, c: rpg.sim.Cue) {
         .Stun => m.play(BURST, 1.0),
         .Slam => m.play(KILL, 1.0),
         .Evade => m.play(PICK, 0.3),
+        .Learn => m.play(LEVEL, 0.35),
+        .Leap => m.play(SWING, 0.8),
+        .Land => m.play(KILL, 0.9),
+        .Cry => m.play(CRY, 0.9),
+        .Nova => m.play(ICE, 0.7),
+        .Zap => if c.n == 0 { m.play(ZAP, 0.7) } else {},
+        .Blink => m.play(BLINK, 0.7),
+        .TrapSet => m.play(EQUIP, 0.6),
+        .Boom => m.play(BURST, 1.0),
         .Wake => m.play(if c.n == 1 { DOOM } else { GROWL }, 0.5),
     }
 }

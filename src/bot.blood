@@ -6,8 +6,10 @@ pub fn play(mut g: rpg.sim.Game) {
     let s = g.hero.stats()
     if g.hero.points > 0 {
         let k = g.hero.points % 5
-        g.command(.Spend(if k < 2 { .Vitality } else if k < 4 { .Strength } else { .Dexterity }))
+        let main: rpg.sim.Stat = match rpg.skills.main_path(g.hero.ranks) { .Might => .Strength, .Sorcery => .Energy, .Cunning => .Dexterity }
+        g.command(.Spend(if k < 2 { .Vitality } else if k < 4 { main } else if main == .Dexterity { .Strength } else { .Dexterity }))
     }
+    if g.hero.skill_points > 0 { learn(mut g) }
     if wear_best(mut g) { return }
     if g.hero.life < s.life * 0.5 && g.hero.heal <= 0.0 && g.hero.life_potions > 0 { g.command(.DrinkLife) }
     if escape_slam(mut g) { return }
@@ -33,12 +35,7 @@ pub fn play(mut g: rpg.sim.Game) {
         }
     }
     if near is .Some(m) {
-        let clear = g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.1)
-        if clear && near_d > 1.6 && near_d < 7.0 && g.hero.mana >= rpg.sim.BOLT_COST {
-            g.command(.Cast { x: m.x, y: m.y })
-        } else {
-            g.command(.Attack(m.id))
-        }
+        if !use_skill(mut g, m, near_d) { g.command(.Attack(m.id)) }
         return
     }
     // Finish fetching something before looking again, or two targets can pull back and forth for ever.
@@ -104,4 +101,53 @@ priv fn wear_best(mut g: rpg.sim.Game) -> bool {
     }
     g.command(.Discard(at))
     true
+}
+
+/// Keep the skills of the main path level with each other. Once they are full, take anything.
+priv fn learn(mut g: rpg.sim.Game) {
+    let path = rpg.skills.main_path(g.hero.ranks)
+    for any in [false, true] {
+        let best: Option<rpg.skills.Skill> = .None
+        let low = rpg.skills.MOST_RANKS
+        for i in 0..rpg.skills.SKILLS {
+            let s = rpg.skills.skill_at(i)
+            if !g.hero.can_learn(s) || g.hero.rank(s) >= low || (!any && rpg.skills.spec(s).path != path) { continue }
+            low = g.hero.rank(s)
+            best = .Some(s)
+        }
+        if best is .Some(s) {
+            g.command(.Learn(s))
+            return
+        }
+    }
+}
+
+/// Use the first skill that suits the moment on the nearest monster. True if one was used.
+priv fn use_skill(mut g: rpg.sim.Game, m: rpg.sim.Monster, d: f32) -> bool {
+    if !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.1) { return false }
+    let close: u64 = 0
+    let around: u64 = 0
+    for o in g.mons {
+        if !o.alive() || o.mood == .Idle { continue }
+        let gap = rpg.sim.dist(g.hero.x, g.hero.y, o.x, o.y)
+        if gap < 2.3 { close += 1 }
+        if gap < 6.5 { around += 1 }
+    }
+    let mage = rpg.skills.main_path(g.hero.ranks) == .Sorcery
+    for s in [rpg.skills.Skill.FrostNova, rpg.skills.Skill.WarCry, rpg.skills.Skill.FireTrap, rpg.skills.Skill.Lightning, rpg.skills.Skill.Leap, rpg.skills.Skill.ShadowStep, rpg.skills.Skill.Firebolt] {
+        let good = match s {
+            .FrostNova => close >= 2,
+            .WarCry => close >= 3 || (close >= 1 && m.heavy()),
+            .FireTrap => d < 4.0 && (around >= 2 || m.heavy()),
+            .Lightning => d < 6.5 && around >= 2,
+            .Leap => d < 4.6 && (d > 1.8 || close >= 2 || m.heavy()),
+            .ShadowStep => d < 5.5 && (around <= 2 || close >= 1 || m.kind == .Archer),
+            .Firebolt => d < 7.0 && (mage || d > 1.6),
+        }
+        if !good || !g.hero.can_use(s) { continue }
+        g.command(.Pick(s))
+        g.command(.Cast { x: m.x, y: m.y })
+        return true
+    }
+    false
 }

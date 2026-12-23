@@ -15,12 +15,12 @@ pub fn play_floor(mut g: rpg.sim.Game) {
 }
 
 /// Heroes `first .. first + heroes`. Each plays until death or the deepest floor.
-pub fn report(first: u64, heroes: u64) -> str {
+pub fn report(first: u64, heroes: u64, start: rpg.skills.Start) -> str {
     let out = "seed floor result time level kills left damage armor crit life potions gold\n"
     let tried: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
     let cleared: Vec<u64> = Vec.filled(DEEPEST.to_u64() + 1, 0)
     for seed in first..first + heroes {
-        let g = rpg.sim.Game.new(seed)
+        let g = rpg.sim.Game.load(rpg.save.fresh(seed, start))
         while true {
             let began = g.time
             tried[g.floor.to_u64()] += 1

@@ -22,7 +22,7 @@ test "a saved hero comes back the same" {
     provide { std.sys.MemFs } {
         assert rpg.save.load("/s") is .Nothing
         let s = veteran()
-        assert rpg.save.store("/s", rpg.save.fresh(1))
+        assert rpg.save.store("/s", rpg.save.fresh(1, .Rogue))
         assert rpg.save.store("/s", s)
         let got = rpg.save.load("/s")
         assert got is .Hero(_)
@@ -34,6 +34,28 @@ test "a saved hero comes back the same" {
     }
 }
 
+/// The text of a save from before there were skills.
+fn first_version() -> str {
+    let s = veteran()
+    let items = std.json.encode(s.bag)
+    let worn = std.json.encode(s.worn)
+    "{\"version\":1,\"seed\":12,\"floor\":3,\"kills\":80,\"seconds\":400,\"level\":14,\"xp\":5,\"points\":2,\"strength\":30,\"dexterity\":20,\"vitality\":25,\"energy\":10,\"gold\":777,\"life_potions\":4,\"mana_potions\":2,\"bag\":$items,\"worn\":$worn}"
+}
+
+test "a hero from before skills keeps everything and is owed skill points" {
+    provide { std.sys.MemFs } {
+        put(first_version())?
+        let got = rpg.save.load("/s")
+        assert got is .Hero(_)
+        if got is .Hero(s) {
+            assert s.floor == 3 && s.level == 14 && s.gold == 777 && s.strength == 30 && s.bag.len() == 9 && s.worn[0].is_some()
+            assert s.skill_points == 13 && s.ranks[rpg.skills.index(.Firebolt)] == 1
+            assert rpg.save.store("/s", s)
+            assert rpg.save.load("/s") is .Hero(_)
+        }
+    }
+}
+
 test "a damaged save is moved aside, never loaded and never lost" {
     let good = std.json.encode(veteran())
     let broken: [str; 6] = [
@@ -41,7 +63,7 @@ test "a damaged save is moved aside, never loaded and never lost" {
         "not a save",
         // Cut off half way through writing.
         std.text.split(good, "\"worn\"")[0].clone(),
-        std.text.replace(good, "\"version\":1", "\"version\":2"),
+        std.text.replace(good, "\"version\":2", "\"version\":3"),
         std.text.replace(good, "\"floor\":3", "\"floor\":0"),
         std.text.replace(good, "\"base\":", "\"base\":9"),
     ]
