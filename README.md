@@ -26,6 +26,8 @@ blood build -o build/blood-rpg
 | Esc / P | Pause menu: resume, controls, new crypt or quit |
 | F11 | Full screen |
 
+Swords swing faster and crit more. Axes are slower, but every swing hits everyone in front and stuns heavy enemies sooner.
+
 ## Develop
 
 ```sh

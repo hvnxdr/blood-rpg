@@ -76,8 +76,8 @@ pub fn outfit(h: rpg.sim.Hero) -> rpg.figure.Outfit {
         if w is .Some(it) {
             match it.slot {
                 .Weapon => {
-                    o.weapon = it.base + 1
-                    o.axe = it.base % 2 == 1
+                    o.weapon = it.tier() + 1
+                    o.axe = it.arm() == .Axe
                 },
                 .Helm => o.helm = it.base + 1,
                 .Armor => o.armor = it.base + 1,
@@ -350,7 +350,8 @@ priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, ca
         walk: if dodging { h.walk + along * 0.5 } else { h.walk }, moving: h.moving || dodging, time,
         strike: if !dead && h.act == .Swing { along } else { -1.0 },
         cast: if !dead && h.act == .Cast { along } else { -1.0 },
-        blow: h.blow,
+        // An axe swings level both ways before its heavy chop.
+        blow: if h.blow < rpg.sim.FINISHER && outfit(h).axe { if h.blow == 0 { 1 } else { rpg.figure.BACKHAND } } else { h.blow },
     }
     if q.strike > 0.4 && q.strike < 0.8 {
         // Look back along the swing and leave a streak at each step.

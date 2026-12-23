@@ -274,3 +274,58 @@ test "a skeleton braces after a stagger, and only a finisher gets through" {
         while g.hero.act != .Ready { g.tick() }
     }
 }
+
+/// Give the hero a plain weapon of the given base.
+fn arm(mut g: rpg.sim.Game, base: u64) {
+    g.hero.worn[0] = .Some(rpg.items.Item { name: "Test", slot: .Weapon, rarity: .Normal, mods: rpg.items.Mods { dmg_min: 5, dmg_max: 9 }, base })
+}
+
+test "an axe sweeps through a crowd and a sword picks one target" {
+    for base in 0..2u64 {
+        let g = duel(.Brute, 0.9)
+        g.mons[0].power = 0.01
+        g.mons.push(rpg.sim.Monster { id: 701, kind: .Brute, x: g.hero.x + 0.8, y: g.hero.y + 0.7, life: 5000.0, max_life: 5000.0, power: 0.01 })
+        g.mons.push(rpg.sim.Monster { id: 702, kind: .Brute, x: g.hero.x - 0.9, y: g.hero.y, life: 5000.0, max_life: 5000.0, power: 0.01 })
+        arm(mut g, base)
+        g.command(.Attack(700))
+        wait(mut g, 24)
+        assert g.mons[0].life < 5000.0
+        assert (g.mons[1].life < 5000.0) == (base == 1)
+        assert g.mons[2].life == 5000.0
+    }
+}
+
+test "swords are faster and crit more, axes stun a brute in one combo" {
+    let g = duel(.Brute, 0.9)
+    g.mons[0].power = 0.01
+    arm(mut g, 0)
+    let sword = g.hero.stats()
+    arm(mut g, 1)
+    let axe = g.hero.stats()
+    assert sword.swing < axe.swing && sword.crit > axe.crit
+    let x = g.hero.x
+    for i in 0..3u64 {
+        assert !g.mons[0].stunned()
+        g.command(.Swing { x: x + 1.0, y: g.hero.y })
+        while !g.hero.act_done { g.tick() }
+        if i < 2 { while g.hero.act != .Ready { g.tick() } }
+    }
+    assert g.mons[0].stunned()
+}
+
+test "both weapon types drop at every depth, and deeper ones hit harder" {
+    let r = std.rand.seeded(4)
+    let best: i64 = 0
+    for power in 1..6i64 {
+        let swords: u64 = 0
+        let axes: u64 = 0
+        let top: i64 = 0
+        for _ in 0..600 {
+            let it = rpg.items.forge(mut r, power, .Normal)
+            match it.arm() { .Sword => swords += 1, .Axe => axes += 1, .Fists => continue }
+            top = std.num.max(top, it.mods.dmg_max)
+        }
+        assert swords > 30 && axes > 30 && top >= best
+        best = top
+    }
+}

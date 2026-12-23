@@ -541,11 +541,11 @@ priv fn App.minimap(a: App, mut c: rpg.gfx.Canvas) {
 /// Item pictures reuse the character renderer, seen straight on.
 priv fn App.icon(mut a: App, mut c: rpg.gfx.Canvas, it: rpg.items.Item, x: i64, y: i64) {
     a.scene.fig.begin(0.0, 1.0, 0.0)
-    let steel: u32 = match it.base { 0 => 0x8a7a68, 1 => 0x9aa3b0, _ => 0xc0c8d4 }
+    let steel: u32 = match it.tier() { 0 => 0x8a7a68, 1 => 0x9aa3b0, _ => 0xc0c8d4 }
     let gem: u32 = match it.rarity { .Normal => 0x8a6a40, .Magic => 0x5078ff, .Rare => 0xffd040 }
     match it.slot {
         .Weapon => {
-            if it.base % 2 == 1 {
+            if it.arm() == .Axe {
                 a.scene.fig.capsule((48.0, 94.0, 0.0), (64.0, 74.0, 0.0), 1.4, 1.4, 0x7a5430)
                 a.scene.fig.capsule((60.0, 76.0, 4.0), (67.0, 81.0, 4.0), 3.0, 5.0, steel)
             } else {
@@ -659,14 +659,14 @@ priv fn App.tooltip(a: App, mut c: rpg.gfx.Canvas) {
         _ => .None,
     }
     let .Some(item) = it else { return }
-    let lines = rpg.items.describe(item.mods)
+    let lines = item.lines()
     let bag = spot is .Bag(_)
     let x = card(mut c, BAG_X - 4, a.mouse_y.to_i64() - 20, item, lines, if bag { "Click: equip   Right click: drop" } else { "Click: take off" })
     // Show what is worn now beside something from the bag.
     if bag {
         let slot = rpg.items.slot_index(item.slot)
         if a.game.hero.worn[slot] is .Some(w) {
-            let _ = card(mut c, x - 4, a.mouse_y.to_i64() - 20, w, rpg.items.describe(w.mods), "Worn now")
+            let _ = card(mut c, x - 4, a.mouse_y.to_i64() - 20, w, w.lines(), "Worn now")
         }
     }
 }
@@ -682,7 +682,7 @@ priv fn card(mut c: rpg.gfx.Canvas, right: i64, top: i64, it: rpg.items.Item, li
     c.shade(x, y, w, h, 0x0a0808, 244u32)
     c.frame(x, y, w, h, 0x6a5234)
     let _ = c.text(x + 7, y + 6, it.name, rpg.scene.rarity_color(it.rarity), 1)
-    let _ = c.text(x + 7, y + 17, rpg.items.slot_name(it.slot), 0x8a7a64, 1)
+    let _ = c.text(x + 7, y + 17, it.kind_name(), 0x8a7a64, 1)
     for i in 0..lines.len() { let _ = c.text(x + 7, y + 28 + i.to_i64() * 11, lines[i], 0xd8d0c0, 1) }
     let _ = c.text(x + 7, y + h - 12, foot, 0x7a6a54, 1)
     x

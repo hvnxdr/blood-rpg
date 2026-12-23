@@ -47,9 +47,21 @@ pub struct Item {
     pub slot: Slot
     pub rarity: Rarity
     pub mods: Mods
-    /// Which of the slot's base types this is. Picks the icon.
+    /// Which of the slot's base types this is. Picks the icon, and sword or axe.
     pub base: u64
 }
+
+/// What the hero fights with. This decides how a swing behaves, whatever the item's numbers.
+@derive(Copy, Eq)
+pub enum Arm { Fists, Sword, Axe }
+
+/// Weapon bases alternate: even ones are swords, odd ones are axes. Two of each make a tier.
+pub fn Item.arm(it: Item) -> Arm {
+    if it.slot != .Weapon { .Fists } else if it.base % 2 == 1 { .Axe } else { .Sword }
+}
+
+/// How good the base is, from 0 to 2.
+pub fn Item.tier(it: Item) -> u64 { if it.slot == .Weapon { it.base / 2 } else { it.base } }
 
 pub fn slot_at(i: u64) -> Slot {
     match i {
@@ -83,7 +95,7 @@ pub fn slot_name(s: Slot) -> str {
 
 priv fn base_name(s: Slot, base: u64) -> str {
     match s {
-        .Weapon => match base { 0 => "Short Sword", 1 => "Hand Axe", 2 => "Long Sword", _ => "War Axe" },
+        .Weapon => match base { 0 => "Short Sword", 1 => "Hand Axe", 2 => "Long Sword", 3 => "Battle Axe", 4 => "Great Sword", _ => "War Axe" },
         .Helm => match base { 0 => "Leather Cap", 1 => "Iron Helm", _ => "Great Helm" },
         .Armor => match base { 0 => "Padded Coat", 1 => "Chain Mail", _ => "Plate Mail" },
         .Shield => match base { 0 => "Buckler", 1 => "Kite Shield", _ => "Tower Shield" },
@@ -94,10 +106,13 @@ priv fn base_name(s: Slot, base: u64) -> str {
 priv fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
     let b = base.to_i64()
     match s {
-        .Weapon => Mods {
-            dmg_min: 3 + b * 2 + rpg.map.roll(mut r, 0, 1),
-            dmg_max: 6 + b * 4 + rpg.map.roll(mut r, 0, 3),
-            haste: if base == 0 { 8 } else { 0 },
+        .Weapon => {
+            let tier = b / 2
+            let axe = b % 2
+            Mods {
+                dmg_min: 3 + tier * 3 + axe + rpg.map.roll(mut r, 0, 1),
+                dmg_max: 6 + tier * 6 + axe * (2 + tier) + rpg.map.roll(mut r, 0, 3),
+            }
         },
         .Helm => Mods { armor: 3 + b * 4 + rpg.map.roll(mut r, 0, 2) },
         .Armor => Mods { armor: 7 + b * 8 + rpg.map.roll(mut r, 0, 4) },
@@ -148,8 +163,13 @@ pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
     let slot = slot_at(r.below(SLOTS))
     // A plain ring would do nothing.
     let rarity = if slot == .Ring && want == .Normal { Rarity.Magic } else { want }
-    let kinds: i64 = if slot == .Weapon { 4 } else { 3 }
-    let base = std.num.clamp(rpg.map.roll(mut r, 0, power) - rpg.map.roll(mut r, 0, 1), 0, kinds - 1).to_u64()
+    let grade = rpg.map.roll(mut r, 0, power) - rpg.map.roll(mut r, 0, 1)
+    // Swords and axes are equally likely at every depth.
+    let base = if slot == .Weapon {
+        std.num.clamp(grade / 2, 0, 2).to_u64() * 2 + r.below(2)
+    } else {
+        std.num.clamp(grade, 0, 2).to_u64()
+    }
     let mods = base_mods(mut r, slot, base)
     let plain = base_name(slot, base)
     let count: i64 = match rarity {
@@ -184,7 +204,23 @@ pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
     Item { name, slot, rarity, mods, base }
 }
 
-/// Tooltip lines for the numbers on an item.
+/// Tooltip lines for an item: how it swings, then its numbers.
+pub fn Item.lines(it: Item) -> Vec<str> {
+    let out: Vec<str> = match it.arm() {
+        .Fists => [],
+        .Sword => ["Quick swings, more critical hits"],
+        .Axe => ["Slow swings that hit all in front", "Stuns heavy enemies sooner"],
+    }
+    for l in describe(it.mods) { out.push(l.clone()) }
+    out
+}
+
+/// What to call the kind of item under its name.
+pub fn Item.kind_name(it: Item) -> str {
+    match it.arm() { .Fists => slot_name(it.slot), .Sword => "Sword", .Axe => "Axe" }
+}
+
+/// Tooltip lines for numbers alone.
 pub fn describe(m: Mods) -> Vec<str> {
     let out: Vec<str> = []
     if m.dmg_max > 0 { out.push("Damage ${m.dmg_min}-${m.dmg_max}") }

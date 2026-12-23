@@ -113,6 +113,8 @@ pub fn Figure.draw(g: Figure, mut c: rpg.gfx.Canvas, x: i64, y: i64, tint: u32, 
 
 const TAU: f32 = 6.2831853
 
+pub const BACKHAND: u64 = 3
+
 /// How a body is posed this frame.
 @derive(Copy)
 pub struct Pose {
@@ -124,6 +126,7 @@ pub struct Pose {
     pub strike: f32 = -1.0
     pub cast: f32 = -1.0
     /// Which blow of the combo: 0 chops, 1 sweeps across, 2 is the heavy chop.
+    /// `BACKHAND` sweeps the other way.
     pub blow: u64 = 0
 }
 
@@ -157,12 +160,19 @@ priv fn Figure.legs(mut g: Figure, q: Pose, hip: f32, width: f32, r: f32, color:
 @derive(Copy)
 pub struct Outfit { pub weapon: u64 = 0, pub axe: bool = false, pub helm: u64 = 0, pub armor: u64 = 0, pub shield: u64 = 0 }
 
+/// Direction of a level sweep, in radians to the hero's left.
+priv fn sweep(blow: u64, t: f32) -> f32 {
+    if blow == BACKHAND {
+        return if t < 0.4 { 0.3 + t / 0.4 * 1.0 } else if t < 0.58 { 1.3 - (t - 0.4) / 0.18 * 3.0 } else { -1.7 + (t - 0.58) / 0.42 * 0.8 }
+    }
+    // Drawn back on the right, then across the body.
+    if t < 0.4 { -0.9 - t / 0.4 * 1.1 } else if t < 0.58 { -2.0 + (t - 0.4) / 0.18 * 3.0 } else { 1.0 - (t - 0.58) / 0.42 * 1.4 }
+}
+
 /// The hero's weapon hand, and the direction the weapon points.
 priv fn grip(q: Pose, top: f32) -> (P, P) {
-    if q.cast < 0.0 && q.strike >= 0.0 && q.blow == 1 {
-        // Drawn back on the right, then swept level across the body.
-        let t = q.strike
-        let yaw: f32 = if t < 0.4 { -0.9 - t / 0.4 * 1.1 } else if t < 0.58 { -2.0 + (t - 0.4) / 0.18 * 3.0 } else { 1.0 - (t - 0.58) / 0.42 * 1.4 }
+    if q.cast < 0.0 && q.strike >= 0.0 && (q.blow == 1 || q.blow == BACKHAND) {
+        let yaw = sweep(q.blow, q.strike)
         return (p(yaw.cos() * 0.34, -0.06 + yaw.sin() * 0.3, top - 0.2), p(yaw.cos(), yaw.sin(), 0.08))
     }
     let ang = if q.cast >= 0.0 { 0.2 } else { chop(q.strike) }
@@ -223,7 +233,8 @@ pub fn hero(mut g: Figure, q: Pose, o: Outfit) {
             g.limb(hand, tip, 0.022, 0.022, 0x6a4a2c)
             let neck = p(hand.f + way.f * long * 0.82, hand.s + way.s * long * 0.82, hand.u + way.u * long * 0.82)
             // The axe head sits on the leading side of the haft.
-            let edge = if q.strike >= 0.0 && q.blow == 1 { p(neck.f - way.s * 0.12, neck.s + way.f * 0.12, neck.u) } else { p(neck.f + way.u * 0.12, neck.s, neck.u - way.f * 0.12) }
+            let turn: f32 = if q.blow == BACKHAND { -0.12 } else { 0.12 }
+            let edge = if q.strike >= 0.0 && (q.blow == 1 || q.blow == BACKHAND) { p(neck.f - way.s * turn, neck.s + way.f * turn, neck.u) } else { p(neck.f + way.u * 0.12, neck.s, neck.u - way.f * 0.12) }
             g.limb(neck, edge, 0.05, 0.085, steel)
         } else {
             g.limb(hand, tip, 0.03, 0.016, 0xc6ced8)
