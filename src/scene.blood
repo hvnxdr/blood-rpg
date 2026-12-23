@@ -211,6 +211,10 @@ pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.f
     for a in f.arcs { draw_arc(mut c, a, cam) }
     for m in g.mons {
         if m.stunned() && g.can_see(m.x, m.y) { draw_stars(mut c, m, cam, time) }
+        if m.alive() && m.mood != .Idle && m.lost > 0.0 && g.can_see(m.x, m.y) {
+            let p = cam.at(m.x, m.y, 1.7 * m.size())
+            c.text_mid(p.0, p.1 - 6, "?", 0xc0a0ff, 1)
+        }
     }
     for t in g.level.torches { s.draw_flame(mut c, t, cam, time) }
     for q in f.parts {
@@ -521,9 +525,8 @@ priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, ca
         }
     }
     rpg.figure.hero(mut s.fig, q, outfit(h))
-    let marked = !dead && h.mark > 0.0
     let tint: u32 = if dodging { 0xa0d8ff } else if h.flash > 0.0 { 0xff2020 } else { 0x8050f0 }
-    s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else if marked { 80 } else { 0 }, if marked { 0xa070ff } else { 0x0c0808 })
+    s.fig.draw(mut c, p.0, p.1, tint, if dodging { 70 } else if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
     if !dead { s.trace(p.0, p.1, HERO_GHOST) }
 }
 

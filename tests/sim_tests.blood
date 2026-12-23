@@ -463,19 +463,38 @@ test "lightning jumps along a line of enemies but not across a gap" {
     assert empty.hero.act == .Ready && empty.hero.mana == mana
 }
 
-test "shadow step lands behind the target and the next hit is critical" {
-    let g = drill(.ShadowStep, [(4.0, 0.0)])
-    g.mons[0].face = 3.1416
-    cast(mut g, 4.0, 0.0)
-    assert g.hero.x > g.mons[0].x && g.hero.mark > 0.0
-    g.cues.clear()
-    g.command(.Attack(800))
-    let crit = false
-    for _ in 0..40 {
-        g.tick()
-        for c in g.cues { if c.kind == .Crit { crit = true } }
+test "shadow step strikes from behind and nobody near sees where the hero went" {
+    let g = drill(.ShadowStep, [(4.0, 0.0), (4.0, 1.2), (1.0, 0.0)])
+    for m in mut g.mons {
+        m.face = 3.1416
+        m.mood = .Windup
     }
-    assert crit && g.hero.mark == 0.0
+    g.mons[0].mood = .Stagger
+    let life = g.hero.life
+    cast(mut g, 4.0, 0.0)
+    assert g.hero.x > g.mons[0].x
+    // A critical hit and a quarter more.
+    assert g.mons[0].max_life - g.mons[0].life >= (g.hero.stats().dmg_min * 5 / 2).to_f32() - 1.0
+    assert !hurt(g, 1) && g.mons[1].lost > 0.0 && g.mons[1].mood == .Chase
+    let x = g.mons[1].x
+    wait(mut g, 30)
+    assert g.mons[1].mood == .Chase && g.mons[1].x == x && g.hero.life == life
+    wait(mut g, 60)
+    assert g.mons[1].lost == 0.0 && (g.mons[1].mood != .Chase || g.mons[1].x != x)
+}
+
+test "a leap keeps small monsters down and hits harder than a finisher" {
+    assert rpg.skills.LEAP_FIFTHS > rpg.sim.FINISHER_FIFTHS
+    let g = drill(.Leap, [(3.5, 0.0)])
+    cast(mut g, 3.0, 0.0)
+    wait(mut g, 40)
+    assert g.mons[0].mood == .Stagger
+    wait(mut g, 20)
+    assert g.mons[0].mood != .Stagger
+}
+
+test "only the first floor starts gently" {
+    assert rpg.sim.bite_at(1, 0.0) < 0.8 && rpg.sim.bite_at(1, 1.0) == 1.0 && rpg.sim.bite_at(2, 0.0) == 1.0
 }
 
 test "a trap waits, blows up under a monster, and only three can lie at once" {

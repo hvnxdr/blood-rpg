@@ -847,7 +847,7 @@ pub fn skill_lines(h: rpg.sim.Hero, s: rpg.skills.Skill, rank: i64) -> Vec<str> 
         .Firebolt => [spell_line(t, k, 100)],
         .FrostNova => [spell_line(t, k, rpg.skills.NOVA_PERCENT), "Freezes for ${tenths(rpg.skills.nova_time(rank))} seconds"],
         .Lightning => [spell_line(t, k, rpg.skills.ZAP_PERCENT), "Hits up to ${rpg.skills.zap_targets(rank)} enemies"],
-        .ShadowStep => ["Next hit within ${tenths(rpg.skills.STEP_TIME)} seconds crits", "and deals ${rpg.skills.STEP_PERCENT * k / 100}% damage"],
+        .ShadowStep => [blow_line(t, k, rpg.skills.STEP_PERCENT * rpg.sim.CRIT_TIMES / 20), "Enemies lose you for ${tenths(rpg.skills.STEP_LOST)} seconds"],
         .FireTrap => [blow_line(t, k, rpg.skills.TRAP_FIFTHS), "Up to ${rpg.skills.TRAPS} at a time"],
     }
     out

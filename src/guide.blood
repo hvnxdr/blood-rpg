@@ -177,8 +177,10 @@ pub fn facts() -> Vec<Fact> {
     add(mut out, "zap_first", "${rpg.skills.zap_targets(1)}")
     add(mut out, "zap_last", "${rpg.skills.zap_targets(rpg.skills.MOST_RANKS)}")
     add(mut out, "step_range", num(rpg.skills.STEP_RANGE))
-    add(mut out, "step_time", num(rpg.skills.STEP_TIME))
-    add(mut out, "step_dmg", "${rpg.skills.STEP_PERCENT}%")
+    add(mut out, "step_lost", num(rpg.skills.STEP_LOST))
+    add(mut out, "step_dmg", "${rpg.skills.STEP_PERCENT * rpg.sim.CRIT_TIMES}%")
+    add(mut out, "leap_down", num(rpg.skills.LEAP_DOWN))
+    add(mut out, "first_bite", percent(rpg.sim.FIRST_BITE))
     add(mut out, "trap_range", num(rpg.skills.TRAP_RANGE))
     add(mut out, "trap_radius", num(rpg.skills.TRAP_RADIUS))
     add(mut out, "trap_dmg", "${rpg.skills.TRAP_FIFTHS * 20}%")
@@ -236,13 +238,13 @@ pub fn facts() -> Vec<Fact> {
 
 /// What the same monster is like at the start and the exit of each floor.
 priv fn floor_table() -> str {
-    let t = table(["Floor", "Life and damage", "[[skeleton|Skeleton]] life", "Skeleton damage", "[[warden|Warden]] life", "[[drops|Loot depth]]"])
+    let t = table(["Floor", "Monster life", "[[skeleton|Skeleton]] life", "Skeleton damage", "[[warden|Warden]] life", "[[drops|Loot depth]]"])
     for floor in 1..9i64 {
         let near = rpg.sim.power_at(floor, 0.0)
         let far = rpg.sim.power_at(floor, 1.0)
-        let a = strength(.Skeleton, false, near)
-        let z = strength(.Skeleton, false, far)
-        let w = strength(.Brute, true, far)
+        let a = strength(.Skeleton, false, near, rpg.sim.bite_at(floor, 0.0))
+        let z = strength(.Skeleton, false, far, 1.0)
+        let w = strength(.Brute, true, far, 1.0)
         row(mut t, [
             "$floor", "${num((near / rpg.sim.POWER_START * 10.0).round() / 10.0)} times", "${a.0} to ${z.0}", "${a.1} to ${z.1}", w.0.clone(),
             span(rpg.sim.item_power(rpg.sim.reward_at(floor, 0.0)), rpg.sim.item_power(rpg.sim.reward_at(floor, 1.0))),
@@ -414,9 +416,9 @@ priv fn monster(kind: rpg.sim.Kind, warden: bool, power: f32) -> rpg.sim.Monster
 }
 
 /// Life, lowest and highest damage, and experience at one power.
-priv fn strength(kind: rpg.sim.Kind, warden: bool, power: f32) -> (str, str, str) {
+priv fn strength(kind: rpg.sim.Kind, warden: bool, power: f32, bite: f32) -> (str, str, str) {
     let b = rpg.sim.breed(kind)
-    let hit = power * (if warden { rpg.sim.WARDEN_DAMAGE } else { 1.0 })
+    let hit = power * bite * (if warden { rpg.sim.WARDEN_DAMAGE } else { 1.0 })
     let xp = b.xp.to_f32() * power * (if warden { rpg.sim.WARDEN_XP } else { 1.0 })
     (
         "${(monster(kind, warden, power).life + 0.5).to_i64()}",
@@ -425,11 +427,15 @@ priv fn strength(kind: rpg.sim.Kind, warden: bool, power: f32) -> (str, str, str
     )
 }
 
-/// The power of the weakest one that can appear.
-priv fn weakest(kind: rpg.sim.Kind) -> f32 {
-    let depth: f32 = match kind { .Archer => rpg.sim.ARCHER_DEPTH, .Brute => rpg.sim.BRUTE_DEPTH, _ => 0.0 }
-    rpg.sim.POWER_START + depth * rpg.sim.POWER_GROWTH
+/// How far into the first floor a kind first appears.
+priv fn first_depth(kind: rpg.sim.Kind) -> f32 {
+    match kind { .Archer => rpg.sim.ARCHER_DEPTH, .Brute => rpg.sim.BRUTE_DEPTH, _ => 0.0 }
 }
+
+/// The power of the weakest one that can appear, and how much of its damage that one deals.
+priv fn weakest(kind: rpg.sim.Kind) -> f32 { rpg.sim.power_at(1, first_depth(kind)) }
+
+priv fn weakest_bite(kind: rpg.sim.Kind) -> f32 { rpg.sim.bite_at(1, first_depth(kind)) }
 
 priv fn monster_table() -> str {
     let far = rpg.sim.POWER_START + rpg.sim.POWER_GROWTH
@@ -437,12 +443,12 @@ priv fn monster_table() -> str {
     let kinds: [(str, rpg.sim.Kind); 4] = [("ghoul", .Ghoul), ("skeleton", .Skeleton), ("archer", .Archer), ("brute", .Brute)]
     for k in kinds {
         let b = rpg.sim.breed(k.1)
-        let a = strength(k.1, false, weakest(k.1))
-        let z = strength(k.1, false, far)
+        let a = strength(k.1, false, weakest(k.1), weakest_bite(k.1))
+        let z = strength(k.1, false, far, 1.0)
         row(mut t, ["[[${k.0}|${monster(k.1, false, 1.0).name()}]]", "${a.0} to ${z.0}", "${a.1} to ${z.1}", num(b.speed), "${num(b.windup)} s", "${a.2} to ${z.2}"])
     }
     let b = rpg.sim.breed(.Brute)
-    let w = strength(.Brute, true, far)
+    let w = strength(.Brute, true, far, 1.0)
     row(mut t, ["[[warden|Crypt Warden]]", w.0.clone(), w.1.clone(), num(b.speed), "${num(b.windup)} s", w.2.clone()])
     close(mut t)
     t
@@ -451,8 +457,8 @@ priv fn monster_table() -> str {
 priv fn card(kind: rpg.sim.Kind, warden: bool) -> str {
     let far = rpg.sim.POWER_START + rpg.sim.POWER_GROWTH
     let b = rpg.sim.breed(kind)
-    let a = strength(kind, warden, weakest(kind))
-    let z = strength(kind, warden, far)
+    let a = strength(kind, warden, weakest(kind), weakest_bite(kind))
+    let z = strength(kind, warden, far, 1.0)
     let range = if kind == .Archer { "${num(b.range)} tiles, with a bow" } else { "${num(if warden { b.range + rpg.sim.WARDEN_REACH } else { b.range })} tiles" }
     // The Warden only ever stands beside the exit.
     let t = if warden { table(["", "Always"]) } else { table(["", "Weakest", "Beside the exit"]) }

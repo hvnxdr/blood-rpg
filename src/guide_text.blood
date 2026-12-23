@@ -86,7 +86,7 @@ pub const TEXT: str = r##"
 <li>[[attributes|Dexterity]]</li>
 <li>Keen [[bonuses|gear]]</li>
 </ul>
-<p>Spells never crit. A [[leap]] or a [[trap|Fire Trap]] can, and the first hit after a [[step|Shadow Step]] always does.</p>
+<p>Spells never crit. A [[leap]] or a [[trap|Fire Trap]] can, and the strike of a [[step|Shadow Step]] always does.</p>
 
 @page armor | Combat | Taking damage | armor
 <p>Armor takes a share off every hit. Each extra point helps a little less than the one before, and no amount stops everything.</p>
@@ -113,7 +113,7 @@ pub const TEXT: str = r##"
 <p>There is one hero and an endless crypt, so a class you could never leave would mean starting over to try anything new. Paths give the same feeling of being someone, and leave the door open.</p>
 
 @page leap | Skills | Leap | leap
-<p>Jump up to {{leap_range}} tiles and slam the ground. It hits everything within {{leap_radius}} tiles for {{leap_dmg}} of your weapon's damage, and knocks it back. Nothing can hurt you in the air.</p>
+<p>Jump up to {{leap_range}} tiles and slam the ground. It hits everything within {{leap_radius}} tiles for {{leap_dmg}} of your weapon's damage. Small enemies stay down for {{leap_down}} seconds, so the first swing after you land is yours. Nothing can hurt you in the air.</p>
 {{card_leap}}
 <p>It gets through [[stagger|bracing]], as a [[finisher]] does. You cannot jump over walls.</p>
 <h2>Good for</h2>
@@ -146,11 +146,11 @@ pub const TEXT: str = r##"
 <p>Groups. Against one enemy, [[bolt|Firebolt]] is stronger and cheaper.</p>
 
 @page step | Skills | Shadow Step | step
-<p>Appear behind the enemy nearest the mouse, up to {{step_range}} tiles away, and stagger it. Your next melee hit within {{step_time}} seconds always [[crit|crits]] and deals {{step_dmg}} damage before the critical doubles it.</p>
+<p>Appear behind the enemy nearest the mouse, up to {{step_range}} tiles away, and strike it as you arrive. The strike always [[crit|crits]], for {{step_dmg}} of your weapon's damage in all.</p>
 {{card_step}}
-<p>You glow violet until that hit lands. An enemy half way through a blow will hit the place you left.</p>
+<p>Every enemy near you loses sight of you for {{step_lost}} seconds and shows a question mark. It drops the blow it was preparing and stands still, so you can keep hitting or walk away. Only a [[slam]] already on its way still falls, on the place it was aimed at.</p>
 <h2>Good for</h2>
-<p>[[archer|Archers]], and a strong opening on anything alone. Think twice before stepping into the middle of a pack.</p>
+<p>[[archer|Archers]], a strong opening on anything, and slipping out of a crowd by striking something at its edge.</p>
 
 @page trap | Skills | Fire Trap | trap
 <p>Leaves a trap up to {{trap_range}} tiles away. It arms after {{trap_arm}} seconds and blows up when an enemy steps on it, dealing {{trap_dmg}} of your weapon's damage to everything within {{trap_radius}} tiles.</p>
@@ -224,7 +224,7 @@ pub const TEXT: str = r##"
 @page ghoul | Monsters | Ghoul | ghoul
 <p>Fast, weak and rarely alone. About a quarter of the rooms hold nothing but Ghouls.</p>
 {{card_ghoul}}
-<p>They strike {{ghoul_windup}} seconds after they reach you, so there is little time to react. Do not let them surround you.</p>
+<p>They strike {{ghoul_windup}} seconds after they reach you, just long enough to [[dodge]] or hit them first. Do not let them surround you.</p>
 <h2>How to beat it</h2>
 <p>Back into a corridor so they come at you from one side, then sweep them with an [[axe]] or a [[finisher]].</p>
 
@@ -304,14 +304,15 @@ pub const TEXT: str = r##"
 <p>Saving at the stair and restarting there after death are the same rule, so quitting never helps or hurts you more than dying does.</p>
 
 @page difficulty | The crypt | How it gets harder | difficulty
-<p>Monsters grow stronger with distance from the start of a [[floors|floor]]. By the exit they have {{power_growth}} times the life and damage they would have beside it, and give that much more [[levels|experience]].</p>
+<p>Monsters grow stronger with distance from the start of a [[floors|floor]]. By the exit they have {{power_growth}} times the life they would have beside it, and hit at least that much harder, and give that much more [[levels|experience]].</p>
 <ul>
 <li>On the first floor, [[archer|Bone Archers]] join in once you leave the first rooms, and [[brute|Brutes]] about halfway. Below it, both can be anywhere.</li>
+<li>Beside the start of the first floor, monsters deal only {{first_bite}} of their damage. That fades out by its exit, and deeper floors never do it.</li>
 <li>Rooms get up to two more monsters near the end.</li>
 </ul>
 <p>There is usually more than one way to go. If a room is too much, try another and come back a level stronger.</p>
 <h2>Floor by floor</h2>
-<p>The second floor multiplies monster life and damage by {{floor_two}}, which makes its first rooms about as hard as the end of the first. In each pair, the first number is beside the start and the second beside the exit.</p>
+<p>The second floor multiplies monster life by {{floor_two}}, and damage by more than that,, which makes its first rooms about as hard as the end of the first. In each pair, the first number is beside the start and the second beside the exit.</p>
 {{table_floors}}
 @why
 <p>Monsters outgrow what you gain, so every hero meets a floor that stops them. Better gear, well-spent points and clean dodging decide which one it is.</p>
