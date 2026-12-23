@@ -1,6 +1,7 @@
 namespace rpg
 
 const USAGE: str = "usage: blood-rpg [--seed N] [--demo] [--mute]
+       blood-rpg --guide [FILE]     open the guide in your browser, or save it to FILE
        blood-rpg --simulate N       let the bot play N floors and print the results
        blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
                                     (--bag, --sheet and --menu open those)
@@ -10,6 +11,8 @@ struct Options {
     seed: u64
     demo: bool = false
     mute: bool = false
+    guide: bool = false
+    guide_to: str = ""
     simulate: u64 = 0
     shot: str = ""
     secs: u64 = 0
@@ -35,6 +38,12 @@ priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
             o.demo = true
         } else if a == "--mute" {
             o.mute = true
+        } else if a == "--guide" {
+            o.guide = true
+            if i + 1 < args.len() && !std.text.starts_with(args[i + 1], "--") {
+                i += 1
+                o.guide_to = args[i].clone()
+            }
         } else if a == "--menu" {
             o.menu = true
         } else if a == "--bag" {
@@ -69,6 +78,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 2
         }
+        if o.guide { return provide { rpg.sdl.Sdl } { guide(o.guide_to) } }
         if o.simulate > 0 {
             let sent = try std.sys.Stdio.write_out(rpg.balance.report(o.simulate))
             return if sent.is_ok() { 0 } else { 1 }
@@ -76,6 +86,41 @@ pub fn main() -> u8 {
         if o.shot.len() > 0 { return shot(o) }
         provide { rpg.sdl.Sdl } { play(o) }
     }
+}
+
+/// Write the guide. Without a file name it goes to the cache folder and opens in the browser.
+priv fn guide(to: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let path = to.clone()
+    if to.len() == 0 {
+        let cache = (try std.os.env("XDG_CACHE_HOME")).ok() ?? ""
+        if cache.len() == 0 {
+            let .Some(home) = (try std.os.env("HOME")).ok() else {
+                std.sys.Stdio.eprintln("HOME is not set. Name a file instead: blood-rpg --guide guide.html")
+                return 1
+            }
+            cache = "$home/.cache"
+        }
+        let _ = try std.sys.Fs.make_dir_all("$cache/blood-rpg")
+        path = "$cache/blood-rpg/guide.html"
+    }
+    let book = rpg.guide.build()
+    for p in book.problems { std.sys.Stdio.eprintln("guide: $p") }
+    let bytes = std.bytes.Bytes.with_capacity(book.html.len())
+    bytes.push_str(book.html)
+    if (try std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move bytes))).is_err() {
+        std.sys.Stdio.eprintln("could not write $path")
+        return 1
+    }
+    let _ = try std.sys.Stdio.write_out("$path\n")
+    if to.len() > 0 { return 0 }
+    let opened = provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str("file://$path")).ok() {
+            .Some(url) => rpg.sdl.Sdl.open_url(url),
+            .None => false,
+        }
+    }
+    if !opened { std.sys.Stdio.eprintln("could not open a browser. Open the file above yourself.") }
+    0
 }
 
 /// Run without a window and save the last frame.

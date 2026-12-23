@@ -28,6 +28,15 @@ blood build -o build/blood-rpg
 
 Swords swing faster and crit more. Axes are slower, but every swing hits everyone in front and stuns heavy enemies sooner.
 
+## Guide
+
+```sh
+./build/blood-rpg --guide           # open a clickable guide to every rule in your browser
+./build/blood-rpg --guide out.html  # or save it somewhere
+```
+
+Its numbers and pictures come from the game itself, so they always match the build. The words are in `src/guide_text.blood`: update them when a rule changes.
+
 ## Develop
 
 ```sh
@@ -48,6 +57,7 @@ blood test --release              # rules, input and drawing
 | `src/figure.blood`, `src/tiles.blood`, `src/scene.blood`, `src/fx.blood` | Characters, tiles, the scene and effects |
 | `src/sfx.blood` | Sound synthesis and mixing |
 | `src/app.blood` | Mouse picking, HUD and panels |
+| `src/guide.blood`, `src/guide_text.blood`, `src/guide_page.blood` | The guide: numbers and pictures, words, page design |
 | `src/sdl.blood`, `src/main.blood` | SDL3 binding, main loop and options |
 
 Monster numbers are in `breed` in `src/sim.blood`. After changing them, run `--simulate` and compare the win rate.

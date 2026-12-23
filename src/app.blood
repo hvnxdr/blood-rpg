@@ -643,7 +643,7 @@ priv fn App.sheet_panel(a: App, mut c: rpg.gfx.Canvas) {
         "Attacks per second  ${speed / 100}.${speed / 10 % 10}",
         "Critical chance  ${s.crit}%",
         "Blood Bolt  ${s.spell_min}-${s.spell_max}",
-        "Armor  ${s.armor} (stops ${s.armor * 100 / (45 + s.armor)}%)",
+        "Armor  ${s.armor} (stops ${s.armor * 100 / (rpg.sim.ARMOR_HALF.to_i64() + s.armor)}%)",
         "Life per hit  ${s.leech}",
         "Life  ${s.life.to_i64()}   Mana  ${s.mana.to_i64()}",
         "Kills  ${a.game.kills}",

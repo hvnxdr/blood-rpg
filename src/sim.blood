@@ -6,21 +6,60 @@ pub const DT: f32 = 0.016666667
 pub const BAG: u64 = 24
 pub const BOLT_COST: f32 = 6.0
 const HERO_R: f32 = 0.24
-const REACH: f32 = 1.25
+pub const REACH: f32 = 1.25
+pub const HERO_SPEED: f32 = 4.1
 /// A dodge covers about two and a half tiles, and nothing can hurt the hero during it.
 pub const DODGE_TIME: f32 = 0.26
 pub const DODGE_WAIT: f32 = 0.9
-const DODGE_SPEED: f32 = 9.5
+pub const DODGE_SPEED: f32 = 9.5
 /// The third blow of a combo.
 pub const FINISHER: u64 = 2
 /// How long after a swing the combo stays alive.
-const COMBO_WAIT: f32 = 0.6
+pub const COMBO_WAIT: f32 = 0.6
+/// Swing time of a light blow and of the finisher, against the weapon's normal pace.
+pub const LIGHT_PACE: f32 = 0.92
+pub const FINISHER_PACE: f32 = 1.45
+/// Damage in fifths of a normal hit.
+pub const FINISHER_FIFTHS: i64 = 9
+pub const AXE_FIFTHS: i64 = 4
+/// What a finisher and a Blood Bolt count for in stagger and stun; a light sword blow is 1.
+pub const FINISHER_POISE: f32 = 2.5
+pub const BOLT_POISE: f32 = 0.8
+/// Stun build-up lost per second.
+pub const POISE_FADE: f32 = 0.45
+pub const STUN_TIME: f32 = 1.8
+/// What a stunned monster takes, in percent of the usual damage.
+pub const STUN_PERCENT: i64 = 150
+pub const CRIT_TIMES: i64 = 2
+/// Monsters notice the hero from this far, in tiles.
+pub const NOTICE: f32 = 7.5
+/// Armor that would halve every hit.
+pub const ARMOR_HALF: f32 = 45.0
+pub const LIFE_POTION: f32 = 0.5
+pub const MANA_POTION: f32 = 0.6
+pub const POINTS_PER_LEVEL: i64 = 5
+/// A monster's power multiplies its life, damage and experience. It grows from the start to the exit.
+pub const POWER_START: f32 = 0.6
+pub const POWER_GROWTH: f32 = 1.1
+/// How far along the crypt these first appear, where 0 is the start and 1 the exit.
+pub const ARCHER_DEPTH: f32 = 0.2
+pub const BRUTE_DEPTH: f32 = 0.45
+pub const WARDEN_LIFE: f32 = 4.0
+pub const WARDEN_DAMAGE: f32 = 1.35
+pub const WARDEN_REACH: f32 = 0.3
+pub const WARDEN_XP: f32 = 4.0
+/// Out of 100 kills: gear, then life potions, mana potions and gold. The rest drop nothing.
+pub const DROP_GEAR: u64 = 24
+pub const DROP_GEAR_BRUTE: u64 = 55
+pub const DROP_LIFE: u64 = 36
+pub const DROP_MANA: u64 = 45
+pub const DROP_GOLD: u64 = 80
 
 // Swords are quick and precise. Axes are slow, sweep through a crowd and stun sooner.
-const SWORD_PACE: f32 = 0.88
-const SWORD_CRIT: i64 = 7
-const AXE_PACE: f32 = 1.3
-const AXE_POISE: f32 = 1.6
+pub const SWORD_PACE: f32 = 0.88
+pub const SWORD_CRIT: i64 = 7
+pub const AXE_PACE: f32 = 1.3
+pub const AXE_POISE: f32 = 1.6
 
 @derive(Copy, Eq)
 pub enum Kind { Ghoul, Skeleton, Archer, Brute }
@@ -326,7 +365,7 @@ pub fn Game.new(seed: u64) -> Game {
 
 priv fn Game.spawn(mut g: Game, kind: Kind, x: f32, y: f32, power: f32, warden: bool) {
     let b = breed(kind)
-    let life = b.life * power * (if warden { 4.0 } else { 1.0 })
+    let life = b.life * power * (if warden { WARDEN_LIFE } else { 1.0 })
     g.mons.push(Monster { id: g.next_id, kind, warden, x, y, life, max_life: life, power, face: g.rng.range_f32(0.0, 6.28) })
     g.next_id += 1
 }
@@ -340,7 +379,7 @@ priv fn Game.populate(mut g: Game) {
     for i in 1..g.level.rooms.len() {
         let q = g.level.rooms[i]
         let depth = field[rpg.map.idx(q.cx(), q.cy())].to_f32() / far
-        let power = 0.6 + depth * 1.1
+        let power = POWER_START + depth * POWER_GROWTH
         let last = q.cx() == g.level.exit_x && q.cy() == g.level.exit_y
         if last { g.spawn(.Brute, q.cx().to_f32() + 0.5, q.cy().to_f32() - 0.5, power, true) }
         let count = if last { 3 } else { rpg.map.roll(mut g.rng, 3, 5) + (depth * 2.5).to_i64() }
@@ -349,11 +388,11 @@ priv fn Game.populate(mut g: Game) {
             let r = g.rng.below(100)
             let kind = if pack == 0 {
                 Kind.Ghoul
-            } else if depth > 0.45 && r < 14 {
+            } else if depth > BRUTE_DEPTH && r < 14 {
                 Kind.Brute
             } else if r < 40 {
                 Kind.Skeleton
-            } else if r < 62 && depth > 0.2 {
+            } else if r < 62 && depth > ARCHER_DEPTH {
                 Kind.Archer
             } else {
                 Kind.Ghoul
@@ -451,7 +490,7 @@ pub fn Game.command(mut g: Game, c: Command) {
         .DrinkLife => {
             if g.hero.life_potions > 0 && g.hero.life < g.hero.stats().life {
                 g.hero.life_potions -= 1
-                g.hero.heal += g.hero.stats().life * 0.5
+                g.hero.heal += g.hero.stats().life * LIFE_POTION
                 g.cue(.Drink, hx, hy, 0)
             } else {
                 g.cue(.Refuse, hx, hy, 0)
@@ -461,7 +500,7 @@ pub fn Game.command(mut g: Game, c: Command) {
             let full = g.hero.stats().mana
             if g.hero.mana_potions > 0 && g.hero.mana < full {
                 g.hero.mana_potions -= 1
-                g.hero.mana = std.f32.min(full, g.hero.mana + full * 0.6)
+                g.hero.mana = std.f32.min(full, g.hero.mana + full * MANA_POTION)
                 g.cue(.Drink, hx, hy, 0)
             } else {
                 g.cue(.Refuse, hx, hy, 0)
@@ -625,7 +664,6 @@ priv fn Game.walk_hero(mut g: Game, want_x: f32, want_y: f32) {
     let spot = g.level.tuck(want_x, want_y, HERO_R)
     let tx = spot.0
     let ty = spot.1
-    let speed: f32 = 4.1
     let x = g.hero.x
     let y = g.hero.y
     let ax = tx
@@ -646,7 +684,7 @@ priv fn Game.walk_hero(mut g: Game, want_x: f32, want_y: f32) {
         g.hero.goal = .None
         return
     }
-    let step = std.f32.min(speed * DT, d)
+    let step = std.f32.min(HERO_SPEED * DT, d)
     g.hero.face = std.f32.atan2(ay - y, ax - x)
     let went = g.slide_hero((ax - x) / d * step, (ay - y) / d * step)
     let before = (g.hero.walk * 2.0).floor()
@@ -661,7 +699,7 @@ priv fn Game.start_swing(mut g: Game, id: u64) {
     g.hero.act_t = 0.0
     let blow = g.hero.combo
     g.hero.blow = blow
-    g.hero.act_len = g.hero.stats().swing * (if blow == FINISHER { 1.45 } else { 0.92 })
+    g.hero.act_len = g.hero.stats().swing * (if blow == FINISHER { FINISHER_PACE } else { LIGHT_PACE })
     g.hero.combo = (blow + 1) % 3
     g.hero.combo_left = g.hero.act_len + COMBO_WAIT
     g.hero.act_done = false
@@ -750,12 +788,12 @@ priv fn Game.tick_hero(mut g: Game) {
 
 priv fn Game.land_swing(mut g: Game, s: Stats) {
     if g.hero.blow == FINISHER {
-        let n = g.land_wide(s, 0.45, 9, Force { poise: 2.5 * s.poise, shove: 2.6 })
+        let n = g.land_wide(s, 0.45, FINISHER_FIFTHS, Force { poise: FINISHER_POISE * s.poise, shove: 2.6 })
         if n > 0 { g.cue(.Smash, g.hero.x + g.hero.face.cos() * 0.9, g.hero.y + g.hero.face.sin() * 0.9, n) }
         return
     }
     if s.arm == .Axe {
-        let _ = g.land_wide(s, 0.35, 4, Force { poise: s.poise, shove: 1.2 })
+        let _ = g.land_wide(s, 0.35, AXE_FIFTHS, Force { poise: s.poise, shove: 1.2 })
         return
     }
     let found = if g.hero.act_id == 0 { g.in_front() } else { g.find(g.hero.act_id) }
@@ -764,13 +802,16 @@ priv fn Game.land_swing(mut g: Game, s: Stats) {
     if dist(g.hero.x, g.hero.y, m.x, m.y) > REACH + 0.5 + (m.size() - 1.0) * 0.3 { return }
     let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max)
     let crit = g.rng.below(100).to_i64() < s.crit
-    if crit { dmg *= 2 }
+    if crit { dmg *= CRIT_TIMES }
     if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
     g.wound(i, dmg, crit, g.hero.x, g.hero.y, Force { poise: s.poise, shove: 1.0 })
 }
 
 /// How long a small monster shrugs off light hits after a stagger.
-const BRACE: f32 = 2.4
+pub const BRACE: f32 = 2.4
+
+/// How long a blow of this weight staggers a small monster.
+pub fn stagger_time(poise: f32) -> f32 { 0.18 + poise * 0.12 }
 
 /// How hard a blow lands, apart from its damage.
 @derive(Copy)
@@ -791,7 +832,7 @@ priv fn Game.land_wide(mut g: Game, s: Stats, extra: f32, fifths: i64, force: Fo
         if ahead < d * 0.3 || !g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) { continue }
         let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max) * fifths / 5
         let crit = g.rng.below(100).to_i64() < s.crit
-        if crit { dmg *= 2 }
+        if crit { dmg *= CRIT_TIMES }
         if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
         count += 1
         g.wound(i, dmg, crit, g.hero.x, g.hero.y, force)
@@ -833,7 +874,7 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
     let d = std.f32.max(dist(from_x, from_y, m.x, m.y), 0.01)
     let shove: f32 = (if m.warden { 0.4 } else if m.heavy() { 1.2 } else { 2.4 }) * force.shove
     // A stunned monster takes half as much again.
-    let hit = if m.stunned() { dmg * 3 / 2 } else { dmg }
+    let hit = if m.stunned() { dmg * STUN_PERCENT / 100 } else { dmg }
     m.life -= hit.to_f32()
     m.flash = 0.12
     m.push_x = (m.x - from_x) / d * shove
@@ -846,7 +887,7 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
         // A hit breaks off what a small monster was doing, but not twice in a row.
         if m.brace <= 0.0 || force.poise >= 2.0 {
             m.mood = .Stagger
-            m.stun = 0.18 + force.poise * 0.12
+            m.stun = stagger_time(force.poise)
             m.t = 0.0
             m.brace = m.stun + BRACE
         }
@@ -855,7 +896,7 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
         if m.poise >= m.poise_limit() && m.life > 0.0 {
             m.poise = 0.0
             m.mood = .Stagger
-            m.stun = 1.8
+            m.stun = STUN_TIME
             m.t = 0.0
             g.cue(.Stun, m.x, m.y, 0)
         }
@@ -874,20 +915,22 @@ priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_
     g.reward(m)
 }
 
+/// How good a monster's loot is: from 1 beside the start to 5 beside the exit.
+pub fn item_power(power: f32) -> i64 { std.num.clamp(((power - POWER_START) * 3.7).to_i64() + 1, 1, 5) }
+
 priv fn Game.reward(mut g: Game, m: Monster) {
-    let xp = (breed(m.kind).xp.to_f32() * m.power * (if m.warden { 4.0 } else { 1.0 })).to_i64()
+    let xp = (breed(m.kind).xp.to_f32() * m.power * (if m.warden { WARDEN_XP } else { 1.0 })).to_i64()
     g.hero.xp += xp
     while g.hero.xp >= xp_needed(g.hero.level) {
         g.hero.xp -= xp_needed(g.hero.level)
         g.hero.level += 1
-        g.hero.points += 5
+        g.hero.points += POINTS_PER_LEVEL
         let s = g.hero.stats()
         g.hero.life = s.life
         g.hero.mana = s.mana
         g.cue(.LevelUp, g.hero.x, g.hero.y, g.hero.level)
     }
-    // Item power runs from 1 beside the start to 5 beside the exit.
-    let power = std.num.clamp(((m.power - 0.6) * 3.7).to_i64() + 1, 1, 5)
+    let power = item_power(m.power)
     if m.warden {
         let rare = rpg.items.forge(mut g.rng, 5, .Rare)
         g.drop(.Gear(move rare), m.x, m.y)
@@ -897,15 +940,15 @@ priv fn Game.reward(mut g: Game, m: Monster) {
         return
     }
     let r = g.rng.below(100)
-    if r < 24 || (m.kind == .Brute && r < 55) {
+    if r < DROP_GEAR || (m.kind == .Brute && r < DROP_GEAR_BRUTE) {
         let rarity = rpg.items.random_rarity(mut g.rng)
         let it = rpg.items.forge(mut g.rng, power, rarity)
         g.drop(.Gear(move it), m.x, m.y)
-    } else if r < 36 {
+    } else if r < DROP_LIFE {
         g.drop(.LifePotion, m.x, m.y)
-    } else if r < 45 {
+    } else if r < DROP_MANA {
         g.drop(.ManaPotion, m.x, m.y)
-    } else if r < 80 {
+    } else if r < DROP_GOLD {
         g.drop(.Gold(rpg.map.roll(mut g.rng, 2, 6 + power * 5)), m.x, m.y)
     }
 }
@@ -957,7 +1000,7 @@ priv fn Game.hurt(mut g: Game, raw: f32) {
         return
     }
     let s = g.hero.stats()
-    let dmg = std.f32.max(1.0, raw * 45.0 / (45.0 + s.armor.to_f32()))
+    let dmg = std.f32.max(1.0, raw * ARMOR_HALF / (ARMOR_HALF + s.armor.to_f32()))
     g.hero.life -= dmg
     g.hero.flash = 0.15
     g.cue(.Hurt, g.hero.x, g.hero.y, (dmg + 0.5).to_i64())
@@ -979,11 +1022,11 @@ priv fn Game.tick_monsters(mut g: Game) {
             g.mons[i] = m
             continue
         }
-        m.poise = std.f32.max(0.0, m.poise - 0.45 * DT)
+        m.poise = std.f32.max(0.0, m.poise - POISE_FADE * DT)
         m.brace = std.f32.max(0.0, m.brace - DT)
         let b = breed(m.kind)
         let d = dist(m.x, m.y, g.hero.x, g.hero.y)
-        let range = if m.warden { b.range + 0.3 } else { b.range }
+        let range = if m.warden { b.range + WARDEN_REACH } else { b.range }
         let rad = 0.22 * m.size()
         if m.push_x.abs() + m.push_y.abs() > 0.05 {
             if g.level.fits(m.x + m.push_x * DT, m.y, rad) { m.x += m.push_x * DT }
@@ -993,7 +1036,7 @@ priv fn Game.tick_monsters(mut g: Game) {
         }
         match m.mood {
             .Idle => {
-                if d < 7.5 && g.can_see(m.x, m.y) {
+                if d < NOTICE && g.can_see(m.x, m.y) {
                     m.mood = .Chase
                     m.t = 0.0
                     if m.warden { g.cue(.Wake, m.x, m.y, 1) } else { g.cue(.Wake, m.x, m.y, 0) }
@@ -1013,7 +1056,7 @@ priv fn Game.tick_monsters(mut g: Game) {
                 if m.t >= b.windup {
                     m.mood = .Recover
                     m.t = 0.0
-                    let dmg = rpg.map.roll(mut g.rng, b.dmg_min, b.dmg_max).to_f32() * m.power * (if m.warden { 1.35 } else { 1.0 })
+                    let dmg = rpg.map.roll(mut g.rng, b.dmg_min, b.dmg_max).to_f32() * m.power * (if m.warden { WARDEN_DAMAGE } else { 1.0 })
                     if m.kind == .Archer {
                         // Aim where the hero is now, so moving dodges the arrow.
                         m.face = std.f32.atan2(g.hero.y - m.y, g.hero.x - m.x)
@@ -1105,7 +1148,7 @@ priv fn Game.tick_bolts(mut g: Game) {
                 if !m.alive() || dist(b.x, b.y, m.x, m.y) > 0.38 * m.size() { continue }
                 gone = true
                 g.cue(.BoltHit, b.x, b.y, 1)
-                g.wound(k, b.dmg, false, b.x - b.vx * DT, b.y - b.vy * DT, Force { poise: 0.8, shove: 0.8 })
+                g.wound(k, b.dmg, false, b.x - b.vx * DT, b.y - b.vy * DT, Force { poise: BOLT_POISE, shove: 0.8 })
                 break
             }
         } else if g.hero.act != .Dodge && dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {

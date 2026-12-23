@@ -1,0 +1,18 @@
+namespace rpg.guide_tests
+
+test "every fact, link and picture in the guide exists" {
+    let book = rpg.guide.build()
+    for p in book.problems { dbg(p.clone()) }
+    assert book.problems.is_empty()
+}
+
+test "the guide's text never types a number by hand" {
+    // Headings such as <h2> are the only digits allowed. Everything else must be a fact from the rules.
+    let plain = std.text.replace(rpg.guide_text.TEXT, "h2>", "h>")
+    let clean = true
+    for i in 0..plain.len() {
+        let c = plain.byte(i)
+        if c >= 48u8 && c <= 57u8 { clean = false }
+    }
+    assert clean
+}

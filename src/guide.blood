@@ -1,0 +1,761 @@
+/// `--guide`: builds a clickable web page about the game. The words live in `rpg.guide_text`,
+/// the look in `rpg.guide_page`. Every number and picture here comes from the running game.
+namespace rpg.guide
+
+pub struct Page { pub id: str, pub section: str, pub title: str, pub picture: str, pub body: str, pub why: str }
+
+pub struct Fact { pub name: str, pub value: str }
+
+/// The finished page, and anything that did not add up while building it.
+pub struct Book { pub html: str, pub problems: Vec<str> }
+
+// ---- Reading the text ----
+
+pub fn pages() -> Vec<Page> {
+    let out: Vec<Page> = []
+    let parts = std.text.split(rpg.guide_text.TEXT, "\n@page ")
+    for i in 1..parts.len() {
+        let top = std.text.splitn(parts[i], "\n", 2)
+        let head = std.text.split(top[0], " | ")
+        let both = std.text.splitn(top[1], "\n@why\n", 2)
+        out.push(Page {
+            id: head[0].clone(),
+            // Only the first page stands outside the sections.
+            section: if head[1] == "-" { "" } else { head[1].clone() },
+            title: head[2].clone(),
+            picture: head[3].clone(),
+            body: both[0].clone(),
+            why: if both.len() > 1 { both[1].clone() } else { "" },
+        })
+    }
+    out
+}
+
+/// Fill in `{{facts}}` and turn `[[links]]` into real ones.
+priv fn fill(s: str, facts: Vec<Fact>, all: Vec<Page>, mut problems: Vec<str>) -> str {
+    let out = ""
+    let parts = std.text.split(s, "{{")
+    out.push(parts[0])
+    for i in 1..parts.len() {
+        let cut = std.text.splitn(parts[i], "}}", 2)
+        let known = false
+        for f in facts {
+            if f.name == cut[0] {
+                out.push(f.value)
+                known = true
+            }
+        }
+        if !known { problems.push("unknown fact ${cut[0]}") }
+        if cut.len() > 1 { out.push(cut[1]) }
+    }
+    let done = ""
+    let bits = std.text.split(out, "[[")
+    done.push(bits[0])
+    for i in 1..bits.len() {
+        let cut = std.text.splitn(bits[i], "]]", 2)
+        let link = std.text.splitn(cut[0], "|", 2)
+        // Both `[[id|words]]` and `[[words|id]]` read well in a sentence, so take either.
+        let a = link[0].clone()
+        let b = if link.len() > 1 { link[1].clone() } else { link[0].clone() }
+        let id = if has_page(all, a) { a.clone() } else { b.clone() }
+        let words = if id == a { b.clone() } else { a.clone() }
+        if !has_page(all, id) { problems.push("no page for link ${cut[0]}") }
+        done.push("<a href=\"#$id\">$words</a>")
+        if cut.len() > 1 { done.push(cut[1]) }
+    }
+    done
+}
+
+priv fn has_page(all: Vec<Page>, id: str) -> bool {
+    for p in all {
+        if p.id == id { return true }
+    }
+    false
+}
+
+// ---- Facts ----
+
+/// A number with at most two decimals and no trailing zeros.
+priv fn num(x: f32) -> str {
+    let cents = (x * 100.0 + 0.5).floor().to_i64()
+    let whole = cents / 100
+    let part = cents % 100
+    if part == 0 { "$whole" } else if part % 10 == 0 { "$whole.${part / 10}" } else if part < 10 { "$whole.0$part" } else { "$whole.$part" }
+}
+
+priv fn percent(x: f32) -> str { "${(x * 100.0 + 0.5).floor().to_i64()}%" }
+
+priv fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
+
+/// A hero with everything at the starting values, holding a plain weapon of this base.
+priv fn novice(base: u64) -> rpg.sim.Hero {
+    let h = rpg.sim.Hero { x: 0.0, y: 0.0 }
+    h.worn.push(.Some(rpg.items.Item { name: "", slot: .Weapon, rarity: .Normal, mods: rpg.items.Mods { dmg_min: 100, dmg_max: 100 }, base }))
+    h
+}
+
+/// Light swings per second.
+priv fn pace(h: rpg.sim.Hero) -> f32 { 1.0 / (h.stats().swing * rpg.sim.LIGHT_PACE) }
+
+priv fn row(mut t: str, cells: Vec<str>) {
+    t.push("<tr>")
+    for c in cells { t.push("<td>$c</td>") }
+    t.push("</tr>\n")
+}
+
+priv fn table(heads: Vec<str>) -> str {
+    let t = "<table><tr>"
+    for h in heads { t.push("<th>$h</th>") }
+    t.push("</tr>\n")
+    t
+}
+
+priv fn close(mut t: str) { t.push("</table>") }
+
+priv fn add(mut out: Vec<Fact>, name: str, value: str) { out.push(Fact { name: name.clone(), value: value.clone() }) }
+
+pub fn facts() -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    let sword = novice(0).stats()
+    let brute = rpg.sim.breed(.Brute)
+    let first = monster(.Brute, false, 1.0)
+    let last = monster(.Brute, true, 1.0)
+    let game = rpg.sim.Game.new(1)
+    let me = game.hero.stats()
+
+    add(mut out, "combo_wait", num(rpg.sim.COMBO_WAIT))
+    add(mut out, "finisher_dmg", "${rpg.sim.FINISHER_FIFTHS * 20}%")
+    add(mut out, "axe_dmg", "${rpg.sim.AXE_FIFTHS * 20}%")
+    add(mut out, "light_poise", "1")
+    add(mut out, "crit_poise", "1")
+    add(mut out, "finisher_poise", num(rpg.sim.FINISHER_POISE))
+    add(mut out, "axe_poise", num(rpg.sim.AXE_POISE))
+    add(mut out, "axe_finisher_poise", num(rpg.sim.FINISHER_POISE * rpg.sim.AXE_POISE))
+    add(mut out, "bolt_poise", num(rpg.sim.BOLT_POISE))
+    add(mut out, "poise_fade", num(rpg.sim.POISE_FADE))
+    add(mut out, "brute_poise", num(first.poise_limit()))
+    add(mut out, "warden_poise", num(last.poise_limit()))
+    add(mut out, "stun_time", num(rpg.sim.STUN_TIME))
+    add(mut out, "stun_bonus", "${rpg.sim.STUN_PERCENT - 100}%")
+    add(mut out, "dodge_dist", num(rpg.sim.DODGE_SPEED * rpg.sim.DODGE_TIME))
+    add(mut out, "dodge_time", num(rpg.sim.DODGE_TIME))
+    add(mut out, "dodge_wait", num(rpg.sim.DODGE_WAIT))
+    add(mut out, "brace", num(rpg.sim.BRACE))
+    add(mut out, "stagger_sword", num(rpg.sim.stagger_time(1.0)))
+    add(mut out, "stagger_axe", num(rpg.sim.stagger_time(rpg.sim.AXE_POISE)))
+    add(mut out, "stagger_bolt", num(rpg.sim.stagger_time(rpg.sim.BOLT_POISE)))
+    add(mut out, "stagger_sword_fin", num(rpg.sim.stagger_time(rpg.sim.FINISHER_POISE)))
+    add(mut out, "stagger_axe_fin", num(rpg.sim.stagger_time(rpg.sim.FINISHER_POISE * rpg.sim.AXE_POISE)))
+    add(mut out, "brute_windup", num(brute.windup))
+    add(mut out, "brute_recover", num(brute.recover))
+    add(mut out, "brute_slam", num(first.slam().2))
+    add(mut out, "warden_slam", num(last.slam().2))
+    add(mut out, "ghoul_windup", num(rpg.sim.breed(.Ghoul).windup))
+    add(mut out, "crit_times", "${rpg.sim.CRIT_TIMES}")
+    add(mut out, "start_crit", "${me.crit}%")
+    add(mut out, "sword_crit", "${rpg.sim.SWORD_CRIT}%")
+    add(mut out, "bolt_cost", num(rpg.sim.BOLT_COST))
+    add(mut out, "bolt_dmg", span(me.spell_min, me.spell_max))
+    add(mut out, "sword_speed", num(pace(novice(0))))
+    add(mut out, "axe_speed", num(pace(novice(1))))
+    add(mut out, "points", "${rpg.sim.POINTS_PER_LEVEL}")
+    add(mut out, "start_attr", "${sword.strength}")
+    add(mut out, "start_life", num(me.life))
+    add(mut out, "start_mana", num(me.mana))
+    add(mut out, "start_life_potions", "${game.hero.life_potions}")
+    add(mut out, "start_mana_potions", "${game.hero.mana_potions}")
+    add(mut out, "life_potion", percent(rpg.sim.LIFE_POTION))
+    add(mut out, "mana_potion", percent(rpg.sim.MANA_POTION))
+    add(mut out, "notice", num(rpg.sim.NOTICE))
+    add(mut out, "hero_speed", num(rpg.sim.HERO_SPEED))
+    add(mut out, "bag", "${rpg.sim.BAG}")
+    add(mut out, "gear_brute", "${rpg.sim.DROP_GEAR_BRUTE}%")
+    add(mut out, "rooms", "${rpg.map.ROOMS}")
+    add(mut out, "depth_first", "${rpg.sim.item_power(rpg.sim.POWER_START)}")
+    add(mut out, "depth_last", "${rpg.sim.item_power(rpg.sim.POWER_START + rpg.sim.POWER_GROWTH)}")
+    add(mut out, "power_growth", num((rpg.sim.POWER_START + rpg.sim.POWER_GROWTH) / rpg.sim.POWER_START))
+    add(mut out, "full_screen_key", "F11")
+    add(mut out, "table_armor", armor_table())
+    add(mut out, "table_styles", style_table())
+    add(mut out, "table_weapons", weapon_table())
+    add(mut out, "table_attributes", attribute_table())
+    add(mut out, "table_levels", level_table())
+    add(mut out, "table_monsters", monster_table())
+    add(mut out, "table_rarity", rarity_table())
+    add(mut out, "table_bonuses", bonus_table())
+    add(mut out, "table_pieces", piece_table())
+    add(mut out, "table_drops", drop_table())
+    add(mut out, "table_grades", grade_table())
+    add(mut out, "card_ghoul", card(.Ghoul, false))
+    add(mut out, "card_skeleton", card(.Skeleton, false))
+    add(mut out, "card_archer", card(.Archer, false))
+    add(mut out, "card_brute", card(.Brute, false))
+    add(mut out, "card_warden", card(.Brute, true))
+    out
+}
+
+priv fn armor_table() -> str {
+    let t = table(["Armor", "Share of each hit it stops"])
+    for a in [10i64, 20i64, 30i64, 45i64, 60i64, 90i64] {
+        row(mut t, ["$a", percent(a.to_f32() / (rpg.sim.ARMOR_HALF + a.to_f32()))])
+    }
+    close(mut t)
+    t
+}
+
+priv fn style_table() -> str {
+    let s = novice(0)
+    let a = novice(1)
+    let t = table(["", "[[sword|Swords]]", "[[axe|Axes]]"])
+    row(mut t, ["Light swings per second", num(pace(s)), num(pace(a))])
+    row(mut t, ["Light blows hit", "One enemy, full damage", "Everyone in front, ${rpg.sim.AXE_FIFTHS * 20}% damage"])
+    row(mut t, ["[[finisher|Finisher]] hits", "Everyone in front, ${rpg.sim.FINISHER_FIFTHS * 20}% damage", "Everyone in front, ${rpg.sim.FINISHER_FIFTHS * 20}% damage"])
+    row(mut t, ["[[crit|Critical chance]]", "${rpg.sim.SWORD_CRIT}% extra", "No bonus"])
+    row(mut t, ["Counts towards a [[stun]]", "Normal", "${num(rpg.sim.AXE_POISE)} times as much"])
+    close(mut t)
+    t
+}
+
+/// The lowest and highest numbers a plain item of this base can have.
+priv fn extremes(slot: rpg.items.Slot, base: u64) -> (rpg.items.Mods, rpg.items.Mods) {
+    let r = std.rand.seeded(base + 1)
+    let lo = rpg.items.base_mods(mut r, slot, base)
+    let hi = lo
+    for _ in 0..400 {
+        let m = rpg.items.base_mods(mut r, slot, base)
+        lo.dmg_min = std.num.min(lo.dmg_min, m.dmg_min)
+        lo.dmg_max = std.num.min(lo.dmg_max, m.dmg_max)
+        lo.armor = std.num.min(lo.armor, m.armor)
+        hi.dmg_min = std.num.max(hi.dmg_min, m.dmg_min)
+        hi.dmg_max = std.num.max(hi.dmg_max, m.dmg_max)
+        hi.armor = std.num.max(hi.armor, m.armor)
+    }
+    (lo, hi)
+}
+
+priv fn weapon_table() -> str {
+    let t = table(["Weapon", "Type", "Grade", "Lowest roll", "Highest roll"])
+    let w = rpg.items.starter_sword()
+    row(mut t, [w.name.clone(), "Sword", "Starter", span(w.mods.dmg_min, w.mods.dmg_max), span(w.mods.dmg_min, w.mods.dmg_max)])
+    for base in 0..rpg.items.WEAPONS {
+        let e = extremes(.Weapon, base)
+        let it = rpg.items.Item { name: "", slot: .Weapon, rarity: .Normal, mods: rpg.items.Mods {}, base }
+        row(mut t, [rpg.items.base_name(.Weapon, base), it.kind_name(), "${it.tier() + 1}", span(e.0.dmg_min, e.0.dmg_max), span(e.1.dmg_min, e.1.dmg_max)])
+    }
+    close(mut t)
+    t
+}
+
+priv fn piece_table() -> str {
+    let t = table(["Piece", "Grade", "Armor"])
+    for slot in [rpg.items.Slot.Helm, rpg.items.Slot.Armor, rpg.items.Slot.Shield] {
+        for base in 0..rpg.items.GRADES {
+            let e = extremes(slot, base)
+            row(mut t, [rpg.items.base_name(slot, base), "${base + 1}", span(e.0.armor, e.1.armor)])
+        }
+    }
+    close(mut t)
+    t
+}
+
+/// The effect of one point, from the difference a hundred of them make.
+priv fn each(now: f32, then: f32) -> str { num((now - then) / 100.0) }
+
+/// What one point does, measured by giving a hero a hundred of them.
+priv fn attribute_table() -> str {
+    let base = novice(1).stats()
+    let t = table(["Attribute", "Each point gives"])
+    let h = novice(1)
+    h.strength += 100
+    row(mut t, ["Strength", "${each(h.stats().dmg_max.to_f32(), base.dmg_max.to_f32())}% of your weapon's damage"])
+    let d = novice(1)
+    d.dexterity += 100
+    let s = d.stats()
+    let quick = (base.swing / s.swing - 1.0) * 100.0
+    row(mut t, ["Dexterity", "About ${num((quick / 10.0).round() / 10.0)}% attack speed, ${each(s.crit.to_f32(), base.crit.to_f32())}% [[crit|critical chance]] and ${each(s.armor.to_f32(), base.armor.to_f32())} [[armor]]"])
+    let v = novice(1)
+    v.vitality += 100
+    row(mut t, ["Vitality", "${each(v.stats().life, base.life)} life"])
+    let e = novice(1)
+    e.energy += 100
+    let q = e.stats()
+    row(mut t, ["Energy", "${each(q.mana, base.mana)} mana, faster mana recovery, and ${each(q.spell_min.to_f32(), base.spell_min.to_f32())}–${each(q.spell_max.to_f32(), base.spell_max.to_f32())} [[bolt|Blood Bolt]] damage"])
+    close(mut t)
+    t
+}
+
+priv fn level_table() -> str {
+    let t = table(["To reach level", "Experience needed", "In total"])
+    let sum: i64 = 0
+    for level in 1..10i64 {
+        let need = rpg.sim.xp_needed(level)
+        sum += need
+        row(mut t, ["${level + 1}", "$need", "$sum"])
+    }
+    close(mut t)
+    t
+}
+
+/// A monster of this kind with a given power.
+priv fn monster(kind: rpg.sim.Kind, warden: bool, power: f32) -> rpg.sim.Monster {
+    let life = rpg.sim.breed(kind).life * power * (if warden { rpg.sim.WARDEN_LIFE } else { 1.0 })
+    rpg.sim.Monster { id: 900, kind, warden, x: 0.0, y: 0.0, life, max_life: life, power }
+}
+
+/// Life, lowest and highest damage, and experience at one power.
+priv fn strength(kind: rpg.sim.Kind, warden: bool, power: f32) -> (str, str, str) {
+    let b = rpg.sim.breed(kind)
+    let hit = power * (if warden { rpg.sim.WARDEN_DAMAGE } else { 1.0 })
+    let xp = b.xp.to_f32() * power * (if warden { rpg.sim.WARDEN_XP } else { 1.0 })
+    (
+        "${(monster(kind, warden, power).life + 0.5).to_i64()}",
+        span((b.dmg_min.to_f32() * hit + 0.5).to_i64(), (b.dmg_max.to_f32() * hit + 0.5).to_i64()),
+        "${xp.to_i64()}",
+    )
+}
+
+/// The power of the weakest one that can appear.
+priv fn weakest(kind: rpg.sim.Kind) -> f32 {
+    let depth: f32 = match kind { .Archer => rpg.sim.ARCHER_DEPTH, .Brute => rpg.sim.BRUTE_DEPTH, _ => 0.0 }
+    rpg.sim.POWER_START + depth * rpg.sim.POWER_GROWTH
+}
+
+priv fn monster_table() -> str {
+    let far = rpg.sim.POWER_START + rpg.sim.POWER_GROWTH
+    let t = table(["Monster", "Life", "Damage", "Tiles a second", "Warning before a hit", "Experience"])
+    let kinds: [(str, rpg.sim.Kind); 4] = [("ghoul", .Ghoul), ("skeleton", .Skeleton), ("archer", .Archer), ("brute", .Brute)]
+    for k in kinds {
+        let b = rpg.sim.breed(k.1)
+        let a = strength(k.1, false, weakest(k.1))
+        let z = strength(k.1, false, far)
+        row(mut t, ["[[${k.0}|${monster(k.1, false, 1.0).name()}]]", "${a.0} to ${z.0}", "${a.1} to ${z.1}", num(b.speed), "${num(b.windup)} s", "${a.2} to ${z.2}"])
+    }
+    let b = rpg.sim.breed(.Brute)
+    let w = strength(.Brute, true, far)
+    row(mut t, ["[[warden|Crypt Warden]]", w.0.clone(), w.1.clone(), num(b.speed), "${num(b.windup)} s", w.2.clone()])
+    close(mut t)
+    t
+}
+
+priv fn card(kind: rpg.sim.Kind, warden: bool) -> str {
+    let far = rpg.sim.POWER_START + rpg.sim.POWER_GROWTH
+    let b = rpg.sim.breed(kind)
+    let a = strength(kind, warden, weakest(kind))
+    let z = strength(kind, warden, far)
+    let range = if kind == .Archer { "${num(b.range)} tiles, with a bow" } else { "${num(if warden { b.range + rpg.sim.WARDEN_REACH } else { b.range })} tiles" }
+    // The Warden only ever stands beside the exit.
+    let t = if warden { table(["", "Always"]) } else { table(["", "Weakest", "Beside the exit"]) }
+    if warden {
+        row(mut t, ["Life", z.0.clone()])
+        row(mut t, ["Damage", z.1.clone()])
+        row(mut t, ["Experience", z.2.clone()])
+    } else {
+        row(mut t, ["Life", a.0.clone(), z.0.clone()])
+        row(mut t, ["Damage", a.1.clone(), z.1.clone()])
+        row(mut t, ["Experience", a.2.clone(), z.2.clone()])
+    }
+    let wide = if warden { "1" } else { "2" }
+    for q in [("Attacks from", range), ("Warning before a hit", "${num(b.windup)} s"), ("Rest after attacking", "${num(b.recover)} s"), ("Walks", "${num(b.speed)} tiles a second")] {
+        t.push("<tr><td>${q.0}</td><td colspan=\"$wide\">${q.1}</td></tr>\n")
+    }
+    close(mut t)
+    t
+}
+
+priv fn rarity_table() -> str {
+    let t = table(["Rarity", "Bonuses", "Share of gear"])
+    let rare = rpg.items.RARE_CHANCE
+    let magic = rpg.items.MAGIC_CHANCE
+    row(mut t, ["Normal", "None", "${100 - rare - magic}%"])
+    row(mut t, ["<span class=\"magic\">Magic</span>", "${rpg.items.MAGIC_BONUSES.0} or ${rpg.items.MAGIC_BONUSES.1}", "$magic%"])
+    row(mut t, ["<span class=\"rare\">Rare</span>", "${rpg.items.RARE_BONUSES.0} or ${rpg.items.RARE_BONUSES.1}", "$rare%"])
+    close(mut t)
+    t
+}
+
+/// The one number a bonus changes.
+priv fn amount(m: rpg.items.Mods) -> i64 {
+    m.dmg_min + m.armor + m.strength + m.dexterity + m.vitality + m.energy + m.life + m.mana + m.haste + m.crit + m.leech
+}
+
+priv fn bonus_range(slot: rpg.items.Slot, kind: u64, power: i64) -> str {
+    let r = std.rand.seeded(kind + 1)
+    let lo: i64 = 1_000_000
+    let hi: i64 = 0
+    for _ in 0..600 {
+        let n = amount(rpg.items.affix(mut r, slot, kind, power).mods)
+        lo = std.num.min(lo, n)
+        hi = std.num.max(hi, n)
+    }
+    span(lo, hi)
+}
+
+priv fn bonus_table() -> str {
+    let t = table(["Name", "Gives", "Beside the start", "Beside the exit"])
+    let says: [str; 10] = [
+        "[[attributes|Strength]]", "[[attributes|Dexterity]]", "[[attributes|Vitality]]", "[[attributes|Energy]]", "Life", "Mana",
+        "Attack speed, in percent", "[[crit|Critical chance]], in percent", "Life for each enemy you hit in melee", "Lowest damage, and twice that to highest damage",
+    ]
+    let deep = rpg.sim.item_power(rpg.sim.POWER_START + rpg.sim.POWER_GROWTH)
+    let r = std.rand.seeded(1)
+    for kind in 0..rpg.items.AFFIXES {
+        let a = rpg.items.affix(mut r, .Weapon, kind, 1)
+        let name = if a.prefix { a.word.clone() } else { "of the ${a.word}" }
+        let what = if a.mods.dmg_min > 0 { "${says[kind]}. Weapons only" } else { says[kind].clone() }
+        row(mut t, [name, what, bonus_range(.Weapon, kind, 1), bonus_range(.Weapon, kind, deep)])
+    }
+    let kind = rpg.items.AFFIXES - 1
+    row(mut t, [rpg.items.affix(mut r, .Ring, kind, 1).word.clone(), "[[armor|Armor]]. Everything except weapons", bonus_range(.Ring, kind, 1), bonus_range(.Ring, kind, deep)])
+    close(mut t)
+    t
+}
+
+priv fn drop_table() -> str {
+    let t = table(["Drop", "Chance"])
+    row(mut t, ["Gear", "${rpg.sim.DROP_GEAR}%"])
+    row(mut t, ["Life potion", "${rpg.sim.DROP_LIFE - rpg.sim.DROP_GEAR}%"])
+    row(mut t, ["Mana potion", "${rpg.sim.DROP_MANA - rpg.sim.DROP_LIFE}%"])
+    row(mut t, ["Gold", "${rpg.sim.DROP_GOLD - rpg.sim.DROP_MANA}%"])
+    row(mut t, ["Nothing", "${100 - rpg.sim.DROP_GOLD}%"])
+    close(mut t)
+    t
+}
+
+/// How often each grade turns up, counted over many forged items.
+priv fn grade_table() -> str {
+    let t = table(["Depth", "Weapons: grade 1", "2", "3", "Armor: grade 1", "2", "3"])
+    let r = std.rand.seeded(5)
+    let deep = rpg.sim.item_power(rpg.sim.POWER_START + rpg.sim.POWER_GROWTH)
+    for power in 1..deep + 1 {
+        let seen: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let sums: [f32; 2] = [0.0, 0.0]
+        for _ in 0..20_000 {
+            let it = rpg.items.forge(mut r, power, .Normal)
+            if it.slot == .Ring { continue }
+            let side: u64 = if it.slot == .Weapon { 0 } else { 1 }
+            seen[side * 3 + it.tier()] += 1.0
+            sums[side] += 1.0
+        }
+        let cells: Vec<str> = ["$power"]
+        for i in 0..6u64 { cells.push(percent(seen[i] / sums[i / 3])) }
+        row(mut t, cells)
+    }
+    close(mut t)
+    t
+}
+
+// ---- Pictures ----
+
+const SHOT_W: i64 = 230
+const SHOT_H: i64 = 128
+
+/// An empty room with the hero in the middle and the lights up.
+priv fn stage() -> rpg.app.App {
+    let a = rpg.app.App.new(3)
+    a.help = false
+    a.map_open = false
+    a.game.mons.clear()
+    for _ in 0..60 { a.tick() }
+    a
+}
+
+/// Put a monster near the hero, facing them.
+priv fn foe(mut a: rpg.app.App, kind: rpg.sim.Kind, warden: bool, dx: f32, dy: f32) -> u64 {
+    let m = monster(kind, warden, 0.05)
+    m.id = 900 + a.game.mons.len()
+    m.x = a.game.hero.x + dx
+    m.y = a.game.hero.y + dy
+    m.face = std.f32.atan2(0.0 - dy, 0.0 - dx)
+    m.life = 900.0
+    m.max_life = 900.0
+    // Resting, so it holds still until the picture is taken.
+    m.mood = .Recover
+    a.game.mons.push(m)
+    a.game.mons.len() - 1
+}
+
+priv fn attack(mut a: rpg.app.App, i: u64, part: f32) {
+    a.game.mons[i].mood = .Windup
+    a.game.mons[i].t = rpg.sim.breed(a.game.mons[i].kind).windup * part
+}
+
+priv fn run(mut a: rpg.app.App, ticks: u64) {
+    for _ in 0..ticks { a.tick() }
+}
+
+/// Swing towards the lower right until the numbered blow of the combo is just landing.
+priv fn swing_to(mut a: rpg.app.App, blow: u64) {
+    for n in 0..blow + 1 {
+        a.game.command(.Swing { x: a.game.hero.x + 1.0, y: a.game.hero.y })
+        while !a.game.hero.act_done { a.tick() }
+        for _ in 0..3 { a.tick() }
+        if n < blow {
+            while a.game.hero.act != .Ready { a.tick() }
+        }
+        // Stay put, so the picture shows the blow and not its results.
+        for i in 0..a.game.mons.len() { a.game.mons[i].mood = .Recover }
+    }
+}
+
+priv fn arm(mut a: rpg.app.App, base: u64) {
+    a.game.hero.worn[0] = .Some(rpg.items.Item { name: "", slot: .Weapon, rarity: .Normal, mods: rpg.items.Mods { dmg_min: 9, dmg_max: 15 }, base })
+}
+
+priv fn dress(mut a: rpg.app.App, base: u64) {
+    for s in 1..4u64 {
+        let slot = rpg.items.slot_at(s)
+        a.game.hero.worn[s] = .Some(rpg.items.Item { name: "", slot, rarity: .Normal, mods: rpg.items.Mods { armor: 5 }, base })
+    }
+}
+
+/// Set up and draw one named picture. An unknown name gives `.None`.
+pub fn picture(name: str) -> Option<Vec<u8>> {
+    let a = stage()
+    let cx: i64 = 320
+    let cy: i64 = 166
+    if name == "fight" {
+        dress(mut a, 1)
+        arm(mut a, 2)
+        let _ = foe(mut a, .Ghoul, false, 0.9, 0.4)
+        let _ = foe(mut a, .Skeleton, false, 1.0, -0.4)
+        let far = foe(mut a, .Archer, false, 0.8, -2.6)
+        swing_to(mut a, 2)
+        attack(mut a, far, 0.9)
+    } else if name == "combo" {
+        let _ = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        swing_to(mut a, 1)
+    } else if name == "finisher" {
+        dress(mut a, 0)
+        let _ = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        let _ = foe(mut a, .Ghoul, false, 0.8, 0.8)
+        let _ = foe(mut a, .Ghoul, false, 0.8, -0.8)
+        swing_to(mut a, 2)
+    } else if name == "dodge" {
+        let i = foe(mut a, .Brute, false, 1.0, 0.0)
+        attack(mut a, i, 0.55)
+        a.game.command(.Dodge { x: a.game.hero.x - 3.0, y: a.game.hero.y })
+        run(mut a, 9)
+    } else if name == "slam" {
+        let i = foe(mut a, .Brute, false, 1.0, 0.1)
+        attack(mut a, i, 0.6)
+    } else if name == "stagger" {
+        let _ = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        a.game.command(.Swing { x: a.game.hero.x + 1.0, y: a.game.hero.y })
+        while !a.game.hero.act_done { a.tick() }
+        run(mut a, 9)
+    } else if name == "stun" {
+        let i = foe(mut a, .Brute, false, 1.1, 0.0)
+        a.game.mons[i].poise = 4.4
+        a.game.command(.Swing { x: a.game.hero.x + 1.0, y: a.game.hero.y })
+        while !a.game.hero.act_done { a.tick() }
+        run(mut a, 22)
+    } else if name == "crit" {
+        let _ = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        a.game.hero.worn[0] = .Some(rpg.items.Item { name: "", slot: .Weapon, rarity: .Rare, mods: rpg.items.Mods { dmg_min: 9, dmg_max: 15, crit: 100 }, base: 2 })
+        a.game.command(.Swing { x: a.game.hero.x + 1.0, y: a.game.hero.y })
+        while !a.game.hero.act_done { a.tick() }
+        run(mut a, 7)
+    } else if name == "bolt" {
+        let _ = foe(mut a, .Archer, false, 3.0, 0.0)
+        a.game.command(.Cast { x: a.game.hero.x + 3.0, y: a.game.hero.y })
+        run(mut a, 20)
+        cx = 350
+        cy = 180
+    } else if name == "armor" {
+        dress(mut a, 2)
+    } else if name == "sword" {
+        arm(mut a, 4)
+        let _ = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        swing_to(mut a, 0)
+    } else if name == "axe" {
+        arm(mut a, 5)
+        let _ = foe(mut a, .Ghoul, false, 0.9, 0.0)
+        let _ = foe(mut a, .Ghoul, false, 0.7, 0.8)
+        let _ = foe(mut a, .Ghoul, false, 0.7, -0.8)
+        swing_to(mut a, 0)
+    } else if name == "sheet" {
+        dress(mut a, 0)
+        arm(mut a, 0)
+    } else if name == "levels" {
+        let i = foe(mut a, .Skeleton, false, 1.0, 0.0)
+        a.game.mons[i].life = 1.0
+        a.game.mons[i].power = 4.0
+        swing_to(mut a, 0)
+        run(mut a, 12)
+    } else if name == "potions" {
+        for q in [(0.9f32, 0.5f32), (1.2f32, -0.2f32), (0.4f32, 1.2f32)] {
+            a.game.drops.push(rpg.sim.Drop { id: 800, x: a.game.hero.x + q.0, y: a.game.hero.y + q.1, t: 1.0, loot: .LifePotion })
+        }
+        a.game.drops.push(rpg.sim.Drop { id: 801, x: a.game.hero.x - 0.6, y: a.game.hero.y + 1.2, t: 1.0, loot: .ManaPotion })
+    } else if name == "monsters" {
+        let _ = foe(mut a, .Ghoul, false, -0.65, 1.05)
+        let _ = foe(mut a, .Skeleton, false, 1.0, -0.45)
+        let _ = foe(mut a, .Archer, false, 1.4, -1.4)
+        let _ = foe(mut a, .Brute, false, -1.45, 1.75)
+    } else if name == "ghoul" {
+        let i = foe(mut a, .Ghoul, false, 0.9, 0.2)
+        let _ = foe(mut a, .Ghoul, false, 1.6, -0.7)
+        let _ = foe(mut a, .Ghoul, false, 0.9, 1.3)
+        attack(mut a, i, 0.8)
+    } else if name == "skeleton" {
+        let i = foe(mut a, .Skeleton, false, 1.1, 0.0)
+        attack(mut a, i, 0.8)
+    } else if name == "archer" {
+        let i = foe(mut a, .Archer, false, 2.6, -0.4)
+        attack(mut a, i, 0.9)
+        cx = 350
+        cy = 175
+    } else if name == "brute" {
+        let i = foe(mut a, .Brute, false, 1.5, -0.3)
+        a.game.mons[i].face = 1.2
+    } else if name == "warden" {
+        let i = foe(mut a, .Brute, true, 1.6, -0.4)
+        attack(mut a, i, 0.5)
+    } else if name == "loot" {
+        let r = std.rand.seeded(12)
+        let at: [(f32, f32); 3] = [(1.7, -0.6), (0.9, 0.9), (-0.7, 1.5)]
+        let want: [rpg.items.Rarity; 3] = [.Rare, .Magic, .Normal]
+        for i in 0..3u64 {
+            let it = rpg.items.forge(mut r, 3, want[i])
+            a.game.drops.push(rpg.sim.Drop { id: 800 + i, x: a.game.hero.x + at[i].0, y: a.game.hero.y + at[i].1, t: 1.0, loot: .Gear(it) })
+        }
+    } else if name == "crypt" {
+        a.game.hero.x = a.game.level.exit_x.to_f32() + 1.7
+        a.game.hero.y = a.game.level.exit_y.to_f32() + 0.6
+        run(mut a, 120)
+    } else if name == "difficulty" {
+        dress(mut a, 2)
+        arm(mut a, 5)
+        let _ = foe(mut a, .Brute, false, 1.4, 0.2)
+        let _ = foe(mut a, .Skeleton, false, 0.9, 1.3)
+        let i = foe(mut a, .Brute, false, -1.5, 0.9)
+        attack(mut a, i, 0.4)
+    } else {
+        return .None
+    }
+    let canvas = rpg.gfx.Canvas.new()
+    a.draw(mut canvas)
+    .Some(png(canvas, cx - SHOT_W / 2, cy - SHOT_H / 2, SHOT_W, SHOT_H))
+}
+
+priv fn crc(bytes: Vec<u8>, from: u64) -> u32 {
+    let c: u32 = 0xffffffff
+    for i in from..bytes.len() {
+        c = c ^ bytes[i].to_u32()
+        for _ in 0..8 { c = if c & 1u32 == 1 { (c >> 1u32) ^ 0xedb88320 } else { c >> 1u32 } }
+    }
+    c ^ 0xffffffff
+}
+
+priv fn u32_be(mut out: Vec<u8>, v: u32) {
+    for s in [24u32, 16u32, 8u32, 0u32] { out.push(((v >> s) & 255u32).to_u8()) }
+}
+
+priv fn chunk(mut out: Vec<u8>, kind: [u8; 4], data: Vec<u8>) {
+    u32_be(mut out, data.len().to_u32())
+    let from = out.len()
+    for b in kind { out.push(b) }
+    for b in data { out.push(b) }
+    let sum = crc(out, from)
+    u32_be(mut out, sum)
+}
+
+/// Part of the canvas as a PNG file.
+priv fn png(c: rpg.gfx.Canvas, x: i64, y: i64, w: i64, h: i64) -> Vec<u8> {
+    let out: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+    let head: Vec<u8> = []
+    u32_be(mut head, w.to_u32())
+    u32_be(mut head, h.to_u32())
+    // Eight bits a channel, RGB, nothing fancy.
+    for b in [8u8, 2u8, 0u8, 0u8, 0u8] { head.push(b) }
+    chunk(mut out, [73, 72, 68, 82], head)
+    let raw: Vec<u8> = []
+    for v in y..y + h {
+        raw.push(0)
+        for u in x..x + w {
+            let p = c.px[(v * rpg.gfx.W + u).to_u64()]
+            raw.push(((p >> 16u32) & 255u32).to_u8())
+            raw.push(((p >> 8u32) & 255u32).to_u8())
+            raw.push((p & 255u32).to_u8())
+        }
+    }
+    chunk(mut out, [73, 68, 65, 84], std.compress.deflate.deflate_zlib(raw))
+    let none: Vec<u8> = []
+    chunk(mut out, [73, 69, 78, 68], none)
+    out
+}
+
+// ---- Putting it together ----
+
+/// Text in the game's own pixel font, as a drawing. The real text goes in a label beside it.
+priv fn lettering(s: str) -> str {
+    let path = ""
+    let x: u64 = 0
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch < 33u8 || ch > 126u8 {
+            x += 3
+            continue
+        }
+        let at = (ch - 32u8).to_u64() * 5
+        let a: u64 = 0
+        let b: u64 = 5
+        while a < 4 && rpg.font.GLYPHS[at + a] == 0u8 { a += 1 }
+        while b > a + 1 && rpg.font.GLYPHS[at + b - 1] == 0u8 { b -= 1 }
+        for col in a..b {
+            for y in 0..8u64 {
+                if (rpg.font.GLYPHS[at + col] >> y.to_u8()) & 1u8 == 1 { path.push("M$x ${y}h1v1h-1z") }
+            }
+            x += 1
+        }
+        x += 1
+    }
+    "<svg viewBox=\"0 0 $x 8\" style=\"--w:$x\" aria-hidden=\"true\"><path d=\"$path\"/></svg>"
+}
+
+pub fn build() -> Book {
+    let all = pages()
+    let known = facts()
+    let problems: Vec<str> = []
+    let nav = ""
+    let main = ""
+    let section = ""
+    let open = false
+    let shots: Vec<(str, str)> = []
+    for p in all {
+        if p.section != section {
+            if open { nav.push("</ul>\n") }
+            nav.push("<h2>${p.section}</h2>\n<ul>\n")
+            section = p.section.clone()
+            open = true
+        }
+        let link = "<a href=\"#${p.id}\">${p.title}</a>"
+        if open { nav.push("<li>$link</li>\n") } else { nav.push("<p>$link</p>\n") }
+
+        let shot = ""
+        for s in shots {
+            if s.0 == p.picture { shot = s.1.clone() }
+        }
+        if shot.len() == 0 {
+            match picture(p.picture) {
+                .Some(bytes) => {
+                    shot = std.enc.base64_str(bytes, .Standard)
+                    shots.push((p.picture.clone(), shot.clone()))
+                },
+                .None => problems.push("no picture ${p.picture}"),
+            }
+        }
+        let body = fill(p.body, known, all, mut problems)
+        main.push("<article id=\"${p.id}\" data-section=\"${p.section}\">\n<h1 tabindex=\"-1\" aria-label=\"${p.title}\">${lettering(p.title)}</h1>\n")
+        main.push("<img alt=\"\" width=\"$SHOT_W\" height=\"$SHOT_H\" src=\"data:image/png;base64,$shot\">\n")
+        main.push("<div class=\"text\">$body</div>\n")
+        if p.why.len() > 0 {
+            main.push("<aside><h2>Why it works this way</h2>${fill(p.why, known, all, mut problems)}</aside>\n")
+        }
+        main.push("</article>\n")
+    }
+    nav.push("</ul>\n")
+    let html = std.text.replace(rpg.guide_page.SHELL, "<!--NAV-->", nav)
+    html = std.text.replace(html, "<!--LOGO-->", lettering("Blood RPG"))
+    Book { html: std.text.replace(html, "<!--MAIN-->", main), problems }
+}

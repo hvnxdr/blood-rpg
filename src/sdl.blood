@@ -6,6 +6,7 @@ namespace rpg.sdl
 pub extern service Sdl {
     fn init(flags: u32) -> bool = "SDL_Init";
     fn quit() = "SDL_Quit";
+    fn open_url(url: std.ffi.CStr) -> bool = "SDL_OpenURL";
     fn error() -> std.ffi.CStr = "SDL_GetError";
     fn ticks_ns() -> u64 = "SDL_GetTicksNS";
     fn delay_ns(ns: u64) = "SDL_DelayPrecise";

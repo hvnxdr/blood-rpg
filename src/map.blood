@@ -2,6 +2,8 @@ namespace rpg.map
 
 pub const W: i64 = 60
 pub const H: i64 = 60
+/// The most rooms a crypt can have.
+pub const ROOMS: u64 = 11
 pub const FAR: i64 = 1_000_000
 
 @derive(Copy)
@@ -88,7 +90,7 @@ pub fn generate(mut r: std.rand.Rng) -> Level {
         exit_y: 0,
     }
     for _ in 0..400 {
-        if l.rooms.len() >= 11 { break }
+        if l.rooms.len() >= ROOMS { break }
         let w = roll(mut r, 7, 12)
         let h = roll(mut r, 7, 12)
         let room = Room { x: roll(mut r, 3, W - w - 4), y: roll(mut r, 3, H - h - 4), w, h }

@@ -93,7 +93,7 @@ pub fn slot_name(s: Slot) -> str {
     }
 }
 
-priv fn base_name(s: Slot, base: u64) -> str {
+pub fn base_name(s: Slot, base: u64) -> str {
     match s {
         .Weapon => match base { 0 => "Short Sword", 1 => "Hand Axe", 2 => "Long Sword", 3 => "Battle Axe", 4 => "Great Sword", _ => "War Axe" },
         .Helm => match base { 0 => "Leather Cap", 1 => "Iron Helm", _ => "Great Helm" },
@@ -103,7 +103,7 @@ priv fn base_name(s: Slot, base: u64) -> str {
     }
 }
 
-priv fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
+pub fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
     let b = base.to_i64()
     match s {
         .Weapon => {
@@ -121,10 +121,17 @@ priv fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
     }
 }
 
-struct Affix { word: str, mods: Mods, prefix: bool }
+pub struct Affix { pub word: str, pub mods: Mods, pub prefix: bool }
+
+pub const AFFIXES: u64 = 10
+/// Fewest and most bonuses on an item.
+pub const MAGIC_BONUSES: (i64, i64) = (1, 2)
+pub const RARE_BONUSES: (i64, i64) = (3, 4)
+pub const GRADES: u64 = 3
+pub const WEAPONS: u64 = 6
 
 /// One random affix. `power` runs from about 1 near the start to 5 at the exit.
-priv fn affix(mut r: std.rand.Rng, s: Slot, kind: u64, power: i64) -> Affix {
+pub fn affix(mut r: std.rand.Rng, s: Slot, kind: u64, power: i64) -> Affix {
     let small = rpg.map.roll(mut r, 1, 1 + power)
     let big = rpg.map.roll(mut r, 3 + power, 6 + power * 4)
     match kind {
@@ -154,9 +161,13 @@ pub fn starter_sword() -> Item {
     Item { name: "Rusty Sword", slot: .Weapon, rarity: .Normal, mods: Mods { dmg_min: 3, dmg_max: 6 }, base: 0 }
 }
 
+/// Out of 100 pieces of gear. The rest are normal.
+pub const RARE_CHANCE: u64 = 12
+pub const MAGIC_CHANCE: u64 = 46
+
 pub fn random_rarity(mut r: std.rand.Rng) -> Rarity {
     let n = r.below(100)
-    if n < 12 { .Rare } else if n < 58 { .Magic } else { .Normal }
+    if n < RARE_CHANCE { .Rare } else if n < RARE_CHANCE + MAGIC_CHANCE { .Magic } else { .Normal }
 }
 
 pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
@@ -174,14 +185,14 @@ pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
     let plain = base_name(slot, base)
     let count: i64 = match rarity {
         .Normal => 0,
-        .Magic => rpg.map.roll(mut r, 1, 2),
-        .Rare => rpg.map.roll(mut r, 3, 4),
+        .Magic => rpg.map.roll(mut r, MAGIC_BONUSES.0, MAGIC_BONUSES.1),
+        .Rare => rpg.map.roll(mut r, RARE_BONUSES.0, RARE_BONUSES.1),
     }
     let before = ""
     let after = ""
     let used: Vec<u64> = []
     while used.len().to_i64() < count {
-        let kind = r.below(10)
+        let kind = r.below(AFFIXES)
         if used.contains(kind) { continue }
         used.push(kind)
         let a = affix(mut r, slot, kind, power)

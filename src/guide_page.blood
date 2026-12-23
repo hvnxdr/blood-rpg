@@ -1,0 +1,180 @@
+/// The look and behaviour of the guide. `rpg.guide` fills in the three marked places.
+namespace rpg.guide_page
+
+pub const SHELL: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood RPG guide</title>
+<style>
+:root {
+  --stone: #2c2722; --shade: #1e1a17; --mortar: #4b4137; --bone: #ece2cf; --dust: #b3a58d;
+  --gold: #e6b955; --magic: #9db2ff; --blood: #c8352a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; display: grid; grid-template-columns: 16.5rem minmax(0, 1fr); min-height: 100vh;
+  background: var(--stone); color: var(--bone);
+  font: 1.0625rem/1.6 Candara, Optima, Cantarell, "Noto Sans", "Segoe UI", sans-serif;
+}
+a { color: var(--magic); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { color: #fff; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+svg { display: block; height: calc(var(--px) * 8); width: calc(var(--px) * var(--w)); max-width: 100%; fill: currentColor; shape-rendering: crispEdges; }
+
+.side { background: var(--shade); border-right: 3px solid var(--mortar); }
+.side > div { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 1.5rem 1.25rem 2rem; }
+.logo { --px: 3px; display: block; color: var(--blood); margin-bottom: 1.25rem; }
+.logo:hover { color: var(--blood); }
+.side label { display: block; font-size: .9rem; color: var(--dust); margin-bottom: .3rem; }
+.side input {
+  width: 100%; padding: .5rem .6rem; font: inherit; color: var(--bone);
+  background: var(--stone); border: 2px solid var(--mortar); border-radius: 0;
+}
+nav h2 { font-size: .95rem; font-weight: 600; color: var(--gold); margin: 1.25rem 0 .2rem; }
+nav p { margin: 1.1rem 0 0; }
+nav ul, #found { list-style: none; margin: 0; padding: 0; }
+nav a, #found a { display: block; padding: .16rem .6rem; margin-left: -.6rem; color: var(--bone); text-decoration: none; border-left: 3px solid transparent; }
+nav a:hover, #found a:hover { background: var(--stone); }
+nav a[aria-current] { border-left-color: var(--blood); background: var(--stone); }
+#found { margin-top: 1rem; }
+#found li + li { margin-top: .5rem; }
+#found span { display: block; font-size: .875rem; line-height: 1.4; color: var(--dust); }
+#found mark { background: none; color: var(--gold); }
+#none { color: var(--dust); }
+
+main { padding: 2.5rem clamp(1.25rem, 5vw, 4.5rem) 4rem; }
+article { max-width: 46rem; }
+.js article:not(.on) { display: none; }
+body:not(.js) article { margin-bottom: 5rem; }
+h1 { --px: 4px; margin: 0 0 1.5rem; color: var(--gold); }
+h1:focus { outline: none; }
+article > img {
+  display: block; width: 100%; height: auto; image-rendering: pixelated;
+  border: 3px solid #17130f; outline: 3px solid #7d6137; margin: 3px 0 2rem;
+}
+.text > * { max-width: 40rem; }
+article h2 { font-size: 1.25rem; line-height: 1.3; margin: 2rem 0 .5rem; }
+p, article ul { margin: 0 0 1rem; }
+article ul { padding-left: 1.2rem; }
+article li { margin-bottom: .35rem; }
+article li::marker { color: var(--blood); }
+.wide { max-width: none; overflow-x: auto; margin: 0 0 1.5rem; }
+table { border-collapse: collapse; min-width: min(100%, 24rem); font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 600; color: var(--dust); vertical-align: bottom; line-height: 1.3; }
+th, td { padding: .45rem 1.5rem .45rem 0; border-bottom: 1px solid var(--mortar); }
+td { vertical-align: top; }
+[data-page=monsters] td { white-space: nowrap; padding-right: 1.1rem; }
+.magic { color: var(--magic); } .rare { color: var(--gold); }
+aside { max-width: 40rem; margin-top: 2.25rem; padding: 1.1rem 1.25rem .25rem; background: var(--shade); }
+aside h2 { margin-top: 0; font-size: 1.05rem; }
+.back { max-width: 40rem; margin-top: 2.25rem; color: var(--dust); }
+
+@media (max-width: 52rem) {
+  body { display: block; }
+  .side { border-right: 0; border-bottom: 3px solid var(--mortar); }
+  .side > div { position: static; max-height: none; padding: 1rem 1.25rem; }
+  .logo { --px: 2px; margin-bottom: .75rem; }
+  nav { max-height: 11rem; overflow-y: auto; }
+  main { padding-top: 1.5rem; }
+  h1 { --px: 3px; }
+}
+</style>
+</head>
+<body>
+<div class="side"><div>
+<a class="logo" href="#start" aria-label="Blood RPG guide, first page"><!--LOGO--></a>
+<label for="q">Search the guide</label>
+<input id="q" type="search" autocomplete="off" placeholder="Press / to search">
+<ul id="found" hidden></ul>
+<p id="none" role="status" hidden></p>
+<nav aria-label="Pages"><!--NAV--></nav>
+</div></div>
+<main><!--MAIN--></main>
+<script>
+(() => {
+  const all = [...document.querySelectorAll('article')];
+  const nav = document.querySelector('nav'), q = document.getElementById('q');
+  const found = document.getElementById('found'), none = document.getElementById('none');
+  // With the ids gone, the browser cannot scroll to a page by itself; `show` does the moving.
+  all.forEach(a => { a.dataset.page = a.id; a.removeAttribute('id'); });
+  const title = a => a.querySelector('h1').getAttribute('aria-label');
+  const links = a => [...a.querySelectorAll('.text a, aside a')].map(l => l.hash.slice(1));
+  document.body.classList.add('js');
+
+  document.querySelectorAll('article table').forEach(t => {
+    const d = document.createElement('div');
+    d.className = 'wide'; t.replaceWith(d); d.append(t);
+  });
+  const index = all.map(a => ({ a, title: title(a), text: [...a.querySelectorAll('.text, aside')].map(e => {
+    const c = e.cloneNode(true);
+    c.querySelectorAll('td, th, li, p, h2').forEach(n => n.append(' '));
+    return c.textContent;
+  }).join(' ').replace(/\s+/g, ' ') }));
+
+  // Which pages mention this one, so you can walk the links backwards too.
+  for (const a of all) {
+    const from = all.filter(b => b !== a && links(b).includes(a.dataset.page));
+    if (!from.length) continue;
+    const p = document.createElement('p');
+    p.className = 'back'; p.append('Mentioned on: ');
+    from.forEach((b, i) => {
+      const l = document.createElement('a');
+      l.href = '#' + b.dataset.page; l.textContent = title(b);
+      p.append(i ? ', ' : '', l);
+    });
+    a.append(p);
+  }
+
+  const show = moved => {
+    const a = all.find(x => x.dataset.page === location.hash.slice(1)) || all[0];
+    all.forEach(x => x.classList.toggle('on', x === a));
+    nav.querySelectorAll('a').forEach(l => {
+      if (l.hash === '#' + a.dataset.page) { l.setAttribute('aria-current', 'page'); l.scrollIntoView({ block: 'nearest' }); }
+      else l.removeAttribute('aria-current');
+    });
+    document.title = title(a) + ' - Blood RPG guide';
+    scrollTo(0, 0);
+    if (moved) a.querySelector('h1').focus({ preventScroll: true });
+  };
+
+  const search = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    nav.hidden = !!words.length; found.hidden = !words.length; none.hidden = true;
+    found.replaceChildren();
+    if (!words.length) return;
+    const hits = index.map(e => {
+      const t = e.title.toLowerCase(), b = e.text.toLowerCase();
+      if (!words.every(w => t.includes(w) || b.includes(w))) return null;
+      return { e, score: words.reduce((s, w) => s + (t.includes(w) ? 50 : 0) + b.split(w).length - 1, 0) };
+    }).filter(Boolean).sort((x, y) => y.score - x.score);
+    if (!hits.length) { none.hidden = false; none.textContent = 'Nothing matches "' + q.value.trim() + '". Try a shorter word, such as "stun" or "axe".'; }
+    for (const { e } of hits) {
+      const li = document.createElement('li'), l = document.createElement('a'), s = document.createElement('span');
+      l.href = '#' + e.a.dataset.page; l.textContent = e.title;
+      const at = e.text.toLowerCase().indexOf(words[0]);
+      if (at >= 0) {
+        const from = at < 30 ? 0 : e.text.indexOf(' ', at - 30) + 1, end = at + words[0].length, m = document.createElement('mark');
+        m.textContent = e.text.slice(at, end);
+        s.append((from ? '… ' : '') + e.text.slice(from, at), m, e.text.slice(end, end + 45).replace(/\s\S*$/, '') + ' …');
+      }
+      l.append(s); li.append(l); found.append(li);
+    }
+  };
+  q.addEventListener('input', search);
+  q.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && found.firstChild) location.hash = found.querySelector('a').hash;
+    if (e.key === 'Escape') { q.value = ''; search(); q.blur(); }
+  });
+  addEventListener('keydown', e => {
+    if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); q.select(); }
+  });
+  addEventListener('hashchange', () => show(true));
+  show(false);
+})();
+</script>
+</body>
+</html>
+"##

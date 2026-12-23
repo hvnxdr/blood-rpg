@@ -1,0 +1,247 @@
+/// The words of the guide. Rules for writing here:
+/// - `@page id | section | title | picture`, then HTML. A section of `-` means none. An `@why` line starts the design note.
+/// - `[[id|words]]` links to a page, and `[[id]]` uses the id as the words.
+/// - `{{name}}` is filled in by `rpg.guide` from the game's own rules. Never type a number: a test refuses digits.
+namespace rpg.guide_text
+
+pub const TEXT: str = r##"
+@page start | - | How a fight works | fight
+<p>You have one hero and one random crypt. Fight through it, wear what you find, kill the [[warden|Warden]] and leave by the stair he guards.</p>
+<p>Most fights come down to a few choices:</p>
+<ul>
+<li>Every third swing is a heavy [[finisher]]. Keep the [[combo]] going to reach it.</li>
+<li>A red circle on the floor means a [[slam]] is coming. Step or [[dodge]] out of it.</li>
+<li>Your hits [[stagger]] small enemies. Heavy ones shrug that off until they are [[stun|stunned]].</li>
+<li>[[sword|Swords]] are quick and precise. [[axe|Axes]] are slow and hit the whole crowd.</li>
+<li>[[bolt|Blood Bolt]] deals with anything you would rather not walk up to.</li>
+</ul>
+
+@page combo | Combat | Combo | combo
+<p>Swings come in threes: two light blows, then a [[finisher]]. The pips under the hero show how far along you are.</p>
+<p>After a swing ends you have {{combo_wait}} seconds to start the next one. Wait longer, [[dodge]] or cast [[bolt|Blood Bolt]] and the combo starts again from the first blow.</p>
+<p>Hold the left button to keep swinging. Hold Shift as well to swing on the spot, at whatever is in front of you.</p>
+<p>A blow lands halfway through the swing, so you can still dodge out before it connects. You lose the hit, but you keep your life.</p>
+@why
+<p>Without a combo, melee was two health bars racing each other. Now you choose, every few seconds, between finishing the combo and getting out of the way.</p>
+
+@page finisher | Combat | Finisher | finisher
+<p>The third blow of a [[combo]] is slower and hits everyone in front of you for {{finisher_dmg}} of your normal damage.</p>
+<ul>
+<li>It knocks small enemies well back.</li>
+<li>It [[stagger|staggers]] small enemies even while they are braced.</li>
+<li>It counts for {{finisher_poise}} towards a [[stun]]. A light sword blow counts for {{light_poise}}.</li>
+</ul>
+<p>It works the same for [[sword|swords]] and [[axe|axes]], but the axe version stuns faster.</p>
+@why
+<p>The finisher has to be worth the risk of standing still. That is why it pays off in three ways at once: damage, space and control.</p>
+
+@page dodge | Combat | Dodge | dodge
+<p>Space throws you {{dodge_dist}} tiles towards the mouse in {{dodge_time}} seconds. Nothing can hurt you during it, and you can go straight through enemies, but not through walls.</p>
+<p>You can dodge again {{dodge_wait}} seconds after the last one started. The bar under the hero shows how long is left.</p>
+<p>A dodge breaks off a swing or a spell. If the spell had not left your hand, you get its mana back. It also resets your [[combo]].</p>
+@why
+<p>The dodge is there to answer a [[slam]]. It costs you the combo, so using it too early is a real loss.</p>
+
+@page slam | Combat | Slams | slam
+<p>[[brute|Brutes]] and the [[warden|Warden]] do not swing at you. They pick a patch of floor, mark it with a red circle and hit it when the circle has filled.</p>
+<p>The circle does not follow you. If you are outside it when it fills, the slam misses completely.</p>
+<table><tr><th></th><th>Time to get out</th><th>Circle radius</th><th>Rest afterwards</th></tr>
+<tr><td>[[brute|Flesh Brute]]</td><td>{{brute_windup}} s</td><td>{{brute_slam}} tiles</td><td>{{brute_recover}} s</td></tr>
+<tr><td>[[warden|Crypt Warden]]</td><td>{{brute_windup}} s</td><td>{{warden_slam}} tiles</td><td>{{brute_recover}} s</td></tr></table>
+<p>The rest after a slam is your best moment to attack.</p>
+@why
+<p>Heavy hits are only fair if you can see them coming. The circle makes the timing and the place clear, so being hit is your mistake and not bad luck.</p>
+
+@page stagger | Combat | Stagger and bracing | stagger
+<p>[[ghoul|Ghouls]], [[skeleton|Skeletons]] and [[archer|Bone Archers]] are small. A hit staggers them and breaks off the attack they were preparing.</p>
+<table><tr><th>What hits them</th><th>Staggered for</th></tr>
+<tr><td>Light sword blow</td><td>{{stagger_sword}} s</td></tr>
+<tr><td>Light axe blow</td><td>{{stagger_axe}} s</td></tr>
+<tr><td>Blood Bolt</td><td>{{stagger_bolt}} s</td></tr>
+<tr><td>Sword finisher</td><td>{{stagger_sword_fin}} s</td></tr>
+<tr><td>Axe finisher</td><td>{{stagger_axe_fin}} s</td></tr></table>
+<h2>Bracing</h2>
+<p>After a stagger they brace for {{brace}} seconds. Light hits still hurt them, but only a [[finisher]] can stagger them again.</p>
+<p>[[brute|Brutes]] and the [[warden|Warden]] never stagger. They can be [[stun|stunned]] instead.</p>
+@why
+<p>Bracing stops you from locking one enemy in place forever. Before it was added, the test bot won every single crypt.</p>
+
+@page stun | Combat | Stun | stun
+<p>Each hit on a [[brute|Brute]] or the [[warden|Warden]] fills the yellow bar under their health. Point at them to see it. When it is full they are stunned for {{stun_time}} seconds and take {{stun_bonus}} more damage.</p>
+<table><tr><th>Hit</th><th>Adds</th></tr>
+<tr><td>Light sword blow</td><td>{{light_poise}}</td></tr>
+<tr><td>Light axe blow</td><td>{{axe_poise}}</td></tr>
+<tr><td>Sword finisher</td><td>{{finisher_poise}}</td></tr>
+<tr><td>Axe finisher</td><td>{{axe_finisher_poise}}</td></tr>
+<tr><td>Blood Bolt</td><td>{{bolt_poise}}</td></tr>
+<tr><td>Any critical hit</td><td>{{crit_poise}} extra</td></tr></table>
+<p>A Brute needs {{brute_poise}} and the Warden needs {{warden_poise}}. The bar drains by {{poise_fade}} a second, so keep up the pressure. It does not fill while they are already stunned.</p>
+<p>One full [[axe]] combo stuns a Brute. A full [[sword]] combo falls just short, unless one of the blows is a [[crit|critical hit]].</p>
+
+@page crit | Combat | Critical hits | crit
+<p>A critical hit deals {{crit_times}} times the damage and shows its number in gold. It also adds extra towards a [[stun]].</p>
+<p>You start with a {{start_crit}} chance while holding the Rusty Sword. More comes from:</p>
+<ul>
+<li>holding a [[sword]], which adds {{sword_crit}}</li>
+<li>[[attributes|Dexterity]]</li>
+<li>Keen [[bonuses|gear]]</li>
+</ul>
+<p>[[bolt|Blood Bolt]] never crits.</p>
+
+@page bolt | Combat | Blood Bolt | bolt
+<p>Right click throws a bolt towards the mouse. It costs {{bolt_cost}} mana and hits the first enemy in its way.</p>
+<p>At the start it deals {{bolt_dmg}} damage. It gets stronger with your level and with [[attributes|Energy]]. Your weapon and Strength make no difference to it.</p>
+<p>It [[stagger|staggers]] small enemies for a moment, so it can stop a [[archer|Bone Archer]] who is about to shoot. Casting resets your [[combo]].</p>
+
+@page armor | Combat | Taking damage | armor
+<p>Armor takes a share off every hit. Each extra point helps a little less than the one before, and no amount stops everything.</p>
+{{table_armor}}
+<p>A hit always deals at least one damage. Armor comes from helms, armor and [[armorpieces|shields]], from [[attributes|Dexterity]], and from Warded [[bonuses|gear]].</p>
+
+@page weapons | Weapons | Swords and axes | axe
+<p>Weapon type decides how you fight. The numbers on the weapon decide how hard.</p>
+{{table_styles}}
+<p>Speeds are for a new hero. [[attributes|Dexterity]] and Swift [[bonuses|gear]] make both faster.</p>
+<h2>Every weapon</h2>
+<p>Better grades drop [[drops|deeper in the crypt]]. Swords and axes are equally common at every depth. The two ranges are the lowest and highest roll, before Strength and bonuses.</p>
+{{table_weapons}}
+@why
+<p>At first the War Axe was simply the best weapon and everything else was a step towards it. Now both types are useful all the way through, and the bot wins about as often with one as with the other.</p>
+
+@page sword | Weapons | Swords | sword
+<p>Swords are for picking a target and staying mobile.</p>
+<ul>
+<li>{{sword_speed}} light swings per second for a new hero</li>
+<li>{{sword_crit}} more [[crit|critical chance]]</li>
+<li>Light blows hit one enemy for full damage</li>
+<li>You reach the [[finisher]] sooner, and a shorter swing leaves you less exposed</li>
+</ul>
+<p><strong>Good against</strong> single targets, [[archer|Bone Archers]] and the [[warden|Warden]], where you want to dash in and out.</p>
+<p><strong>Struggles with</strong> crowds, because only the finisher hits more than one enemy.</p>
+
+@page axe | Weapons | Axes | axe
+<p>Axes are for wading into a crowd.</p>
+<ul>
+<li>{{axe_speed}} light swings per second for a new hero</li>
+<li>Every light blow sweeps through everyone in front, for {{axe_dmg}} of normal damage each</li>
+<li>Each blow counts {{axe_poise}} times as much towards a [[stun]], so one combo stuns a [[brute|Brute]]</li>
+</ul>
+<p><strong>Good against</strong> packs of [[ghoul|Ghouls]], and Brutes.</p>
+<p><strong>Struggles with</strong> anything that punishes a slow swing. Check for red circles before you start one.</p>
+@why
+<p>Sweeping for full damage made axes better than swords at everything: the bot won almost every crypt with them. Less damage per target and a slower swing brought the two types level.</p>
+
+@page attributes | Hero | Attributes | sheet
+<p>You get {{points}} points each time you [[levels|level up]]. Press C to spend them. Each attribute starts at {{start_attr}}.</p>
+{{table_attributes}}
+<p>Your damage is the weapon's damage raised by Strength, so Strength is worth more with a better weapon.</p>
+
+@page levels | Hero | Leveling up | levels
+<p>Kills give experience. Stronger [[monsters]] give more, and the same monster gives more deeper in the crypt.</p>
+<p>A new level gives you {{points}} [[attributes|attribute points]], a little more life and mana, and fills both right up. If you are close to a level, that can save you in a fight.</p>
+{{table_levels}}
+
+@page life | Hero | Life, mana and potions | potions
+<p>A new hero has {{start_life}} life and {{start_mana}} mana, and carries {{start_life_potions}} life potions and {{start_mana_potions}} mana potions.</p>
+<ul>
+<li><strong>Life potion (Q)</strong> restores {{life_potion}} of your full life over about a second. You can be hit while it works.</li>
+<li><strong>Mana potion (W)</strong> restores {{mana_potion}} of your full mana at once.</li>
+</ul>
+<p>Mana comes back slowly by itself, faster with more [[attributes|Energy]]. Life does not. Apart from potions, you only get it back from Hungering [[bonuses|gear]] and by [[levels|leveling up]].</p>
+<p>Walk over potions and gold to pick them up.</p>
+
+@page monsters | Monsters | All monsters | monsters
+<p>In each pair, the first number is the weakest one you can meet and the second is one beside the exit. Damage is before your [[armor]].</p>
+{{table_monsters}}
+<p>A monster wakes when it can see you within {{notice}} tiles, or when you hit it. Your hero walks {{hero_speed}} tiles a second, faster than all of them.</p>
+
+@page ghoul | Monsters | Ghoul | ghoul
+<p>Fast, weak and rarely alone. About a quarter of the rooms hold nothing but Ghouls.</p>
+{{card_ghoul}}
+<p>They strike {{ghoul_windup}} seconds after they reach you, so there is little time to react. Do not let them surround you.</p>
+<h2>How to beat it</h2>
+<p>Back into a corridor so they come at you from one side, then sweep them with an [[axe]] or a [[finisher]].</p>
+
+@page skeleton | Monsters | Skeleton | skeleton
+<p>The ordinary soldier of the crypt: tougher and slower than a [[ghoul|Ghoul]], and it hits harder.</p>
+{{card_skeleton}}
+<h2>How to beat it</h2>
+<p>Your first hit [[stagger|staggers]] it. After that it braces, so expect one attack before your [[finisher]] lands. Its strike only reaches what is in front of it, so stepping aside works.</p>
+
+@page archer | Monsters | Bone Archer | archer
+<p>Stops at a distance and shoots. Archers do not appear in the rooms closest to the start.</p>
+{{card_archer}}
+<p>It aims at where you are when the arrow leaves the bow, not at where you are going. Keep moving sideways and it will miss.</p>
+<h2>How to beat it</h2>
+<p>Hit it with [[bolt|Blood Bolt]], or [[dodge]] through the arrow and finish it up close. It is not strong enough to survive long there.</p>
+
+@page brute | Monsters | Flesh Brute | brute
+<p>Slow, tough and dangerous. Brutes appear in the deeper half of the crypt, and they drop [[drops|gear]] more often than anything else.</p>
+{{card_brute}}
+<h2>How to beat it</h2>
+<p>Wait for the red circle, leave it, then attack while the Brute recovers from its [[slam]]. Keep hitting to [[stun]] it, and save your [[finisher]] for when it is stunned.</p>
+
+@page warden | Monsters | Crypt Warden | warden
+<p>Guards the stair with three companions. The stair stays shut until he is dead.</p>
+{{card_warden}}
+<p>His [[slam]] covers more floor than a [[brute|Brute]]'s and reaches further, but gives you the same warning.</p>
+<h2>How to beat him</h2>
+<ul>
+<li>Deal with his companions first, away from him if you can.</li>
+<li>Dodge the slam, then hit him while he recovers. A [[sword]] makes it easier to get out again.</li>
+<li>He needs {{warden_poise}} to [[stun]], twice as much as a Brute, so stay on him.</li>
+</ul>
+<p>He always drops one rare item, one magic item and a pile of gold.</p>
+
+@page loot | Loot | Rarity | loot
+<p>The color of a name shows how rare it is.</p>
+{{table_rarity}}
+<p>Rings are never normal, because a plain ring would do nothing.</p>
+<p>Click gear on the floor to pick it up. The bag holds {{bag}} items. Gold has no use yet.</p>
+<p>See [[bonuses|what each bonus does]] and [[drops|what drops where]].</p>
+
+@page bonuses | Loot | Bonuses | loot
+<p>Magic and rare gear carries bonuses. Magic names tell you which: a Swift Hand Axe of the Bear has attack speed and Strength. Rare names tell you nothing, so read the tooltip.</p>
+{{table_bonuses}}
+<p>An item never has the same bonus twice.</p>
+
+@page armorpieces | Loot | Helms, armor and shields | armor
+<p>These give [[armor]], plus any [[bonuses]]. Better grades drop deeper in the crypt. A shield does not slow you down or stop you using any weapon.</p>
+{{table_pieces}}
+
+@page drops | Loot | What drops where | loot
+<p>Every kill has a chance to drop one thing.</p>
+{{table_drops}}
+<p>A [[brute|Brute]] drops gear {{gear_brute}} of the time. The [[warden|Warden]] has his own fixed drops.</p>
+<h2>Grades by depth</h2>
+<p>The deeper the monster, the better the gear. Depth runs from {{depth_first}} beside the start to {{depth_last}} beside the exit.</p>
+{{table_grades}}
+
+@page crypt | The crypt | How a crypt is built | crypt
+<p>Each crypt has up to {{rooms}} rooms joined by corridors, with at least one loop so there is usually another way round. You start in the only empty room. The stair is in the room that is the longest walk away.</p>
+<p>The map in the corner fills in as you explore. Tab turns it on and off. The blue mark is the stair, once you have seen it.</p>
+<h2>Winning and losing</h2>
+<p>Kill the [[warden|Warden]], then take the stair. If you die, the run is over. There are no saves yet.</p>
+
+@page difficulty | The crypt | How it gets harder | difficulty
+<p>Monsters grow stronger with distance from the start. By the exit they have {{power_growth}} times the life and damage they would have beside it, and give that much more [[levels|experience]].</p>
+<ul>
+<li>[[archer|Bone Archers]] join in once you leave the first rooms.</li>
+<li>[[brute|Brutes]] join in about halfway.</li>
+<li>Rooms get up to two more monsters near the end.</li>
+</ul>
+<p>There is usually more than one way to go. If a room is too much, try another and come back a level stronger.</p>
+
+@page controls | The crypt | Controls | fight
+<table><tr><th>Key</th><th>What it does</th></tr>
+<tr><td>Left click</td><td>Move, attack, pick up. Hold to repeat.</td></tr>
+<tr><td>Shift + left click</td><td>Attack without moving</td></tr>
+<tr><td>Right click</td><td>[[bolt|Blood Bolt]]. In the bag, drop an item.</td></tr>
+<tr><td>Space</td><td>[[dodge|Dodge]] towards the mouse</td></tr>
+<tr><td>Q and W</td><td>Life and mana [[life|potion]]</td></tr>
+<tr><td>I</td><td>Inventory</td></tr>
+<tr><td>C</td><td>[[attributes|Character]]</td></tr>
+<tr><td>Tab</td><td>Map</td></tr>
+<tr><td>Esc or P</td><td>Pause menu</td></tr>
+<tr><td>{{full_screen_key}}</td><td>Full screen</td></tr></table>
+"##
