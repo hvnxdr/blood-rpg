@@ -29,7 +29,7 @@ fn mouse(mut a: rpg.app.App, x: i64, y: i64) {
 }
 
 test "screen and world positions convert back and forth" {
-    let cam = rpg.scene.Camera { x: 20.0, y: 31.0 }
+    let cam = rpg.scene.Camera.follow(20.0, 31.0, 20.3, 30.8)
     let p = cam.at(23.5, 29.25, 0.0)
     let w = cam.world(p.0.to_f32(), p.1.to_f32())
     assert (w.0 - 23.5).abs() < 0.1 && (w.1 - 29.25).abs() < 0.1
@@ -93,4 +93,45 @@ test "drawing never leaves the canvas, whatever the bot does" {
         }
     }
     assert c.px.len() == 640 * 360
+}
+
+test "nothing on screen moves while the hero stands still" {
+    for seed in 0..20 {
+        let a = rpg.app.App.new(seed)
+        a.game.mons.clear()
+        // Still at launch, and still again after a walk to somewhere uneven.
+        for walk in 0..4i64 {
+            if walk > 0 {
+                a.game.command(.MoveTo { x: a.game.hero.x + 0.37 * walk.to_f32(), y: a.game.hero.y - 0.21 })
+                for _ in 0..150 { a.tick() }
+            }
+            let v = a.view()
+            let hero = v.at(a.game.hero.x, a.game.hero.y, 0.0)
+            for _ in 0..200 {
+                a.tick()
+                let w = a.view()
+                let now = w.at(a.game.hero.x, a.game.hero.y, 0.0)
+                assert w.px == v.px && w.py == v.py
+                assert now.0 == hero.0 && now.1 == hero.1
+            }
+        }
+    }
+}
+
+test "the hero does not tremble in the view during a steady walk" {
+    let a = rpg.app.App.new(3)
+    a.game.mons.clear()
+    // Open the whole map, so there is room for a long straight line.
+    for o in mut a.game.level.open { o = true }
+    a.game.hero.x = 10.3
+    a.game.hero.y = 10.7
+    a.game.command(.MoveTo { x: 45.1, y: 31.9 })
+    for _ in 0..90 { a.tick() }
+    let start = a.view().at(a.game.hero.x, a.game.hero.y, 0.0)
+    for _ in 0..240 {
+        a.tick()
+        let now = a.view().at(a.game.hero.x, a.game.hero.y, 0.0)
+        assert a.game.hero.moving
+        assert now.0 == start.0 && now.1 == start.1
+    }
 }

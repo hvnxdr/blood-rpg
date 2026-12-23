@@ -52,7 +52,7 @@ pub struct App {
 
 pub fn App.new(seed: u64) -> App {
     let game = rpg.sim.Game.new(seed)
-    let cam = rpg.scene.Camera { x: game.hero.x, y: game.hero.y }
+    let cam = rpg.scene.Camera.follow(game.hero.x, game.hero.y, game.hero.x, game.hero.y)
     App { game: move game, fx: rpg.fx.Fx.new(), scene: rpg.scene.Scene.new(), sound: rpg.sfx.Mixer.new(), seed, cam }
 }
 
@@ -61,7 +61,7 @@ priv fn App.restart(mut a: App) {
     a.game = rpg.sim.Game.new(a.seed)
     a.fx = rpg.fx.Fx.new()
     a.scene.reset()
-    a.cam = rpg.scene.Camera { x: a.game.hero.x, y: a.game.hero.y }
+    a.cam = rpg.scene.Camera.follow(a.game.hero.x, a.game.hero.y, a.game.hero.x, a.game.hero.y)
     a.held = .None
     a.end_t = 0.0
 }
@@ -193,8 +193,9 @@ pub fn App.tick(mut a: App) {
     }
     a.fx.tick(rpg.sim.DT)
     a.scene.tick(a.game)
-    a.cam.x += (a.game.hero.x - a.cam.x) * 0.14
-    a.cam.y += (a.game.hero.y - a.cam.y) * 0.14
+    let hx = a.game.hero.x
+    let hy = a.game.hero.y
+    a.cam = rpg.scene.Camera.follow(a.cam.x + (hx - a.cam.x) * 0.14, a.cam.y + (hy - a.cam.y) * 0.14, hx, hy)
     if a.game.phase != .Playing { a.end_t += rpg.sim.DT }
     a.find_hover()
 }
@@ -583,9 +584,18 @@ priv fn help_box(mut c: rpg.gfx.Canvas) {
     c.text_mid(320, 222, "Kill the Warden and leave by the stair", 0xa0c8ff, 1)
 }
 
+/// The camera to draw with, screen shake included.
+pub fn App.view(mut a: App) -> rpg.scene.Camera {
+    let cam = a.cam
+    if a.paused { return cam }
+    let j = a.fx.jolt()
+    cam.px += j.0
+    cam.py += j.1
+    cam
+}
+
 pub fn App.draw(mut a: App, mut c: rpg.gfx.Canvas) {
-    let j = if a.paused { (0.0f32, 0.0f32) } else { a.fx.jolt() }
-    let cam = rpg.scene.Camera { x: a.cam.x + j.0 * 0.03, y: a.cam.y + j.1 * 0.03 }
+    let cam = a.view()
     a.scene.draw(mut c, a.game, a.fx, cam, a.time, a.hover_mon)
     if a.map_open { a.minimap(mut c) }
     a.hud(mut c)

@@ -1,20 +1,37 @@
 /// Draws the dungeon and everything in it.
 namespace rpg.scene
 
+/// Where the view is centred. `px, py` is that centre in whole pixels: everything on screen
+/// is measured from it, so nothing can be rounded one way while its neighbour goes the other.
 @derive(Copy)
-pub struct Camera { pub x: f32, pub y: f32 }
+pub struct Camera { pub x: f32, pub y: f32, pub px: i64, pub py: i64 }
+
+priv fn flat_x(x: f32, y: f32) -> i64 { ((x - y) * 24.0).floor().to_i64() }
+
+priv fn flat_y(x: f32, y: f32) -> i64 { ((x + y) * 12.0).floor().to_i64() }
+
+/// A camera at `x, y` that trails a hero at `hx, hy`. The trailing distance is rounded by
+/// itself and added to the hero's own pixel, so the hero holds still in the view.
+pub fn Camera.follow(x: f32, y: f32, hx: f32, hy: f32) -> Camera {
+    let dx = x - hx
+    let dy = y - hy
+    Camera {
+        x,
+        y,
+        px: flat_x(hx, hy) + ((dx - dy) * 24.0 + 0.5).floor().to_i64(),
+        py: flat_y(hx, hy) + ((dx + dy) * 12.0 + 0.5).floor().to_i64(),
+    }
+}
 
 /// World position to screen pixels. `z` is height above the floor, in tiles.
 pub fn Camera.at(c: Camera, x: f32, y: f32, z: f32) -> (i64, i64) {
-    let sx = (x - y - (c.x - c.y)) * 24.0 + 320.0
-    let sy = (x + y - (c.x + c.y)) * 12.0 + 172.0 - z * 29.4
-    (sx.floor().to_i64(), sy.floor().to_i64())
+    (flat_x(x, y) - c.px + 320, ((x + y) * 12.0 - z * 29.4).floor().to_i64() - c.py + 172)
 }
 
 pub fn Camera.world(c: Camera, sx: f32, sy: f32) -> (f32, f32) {
-    let a = (sx - 320.0) / 24.0
-    let b = (sy - 172.0) / 12.0
-    (c.x + (a + b) * 0.5, c.y + (b - a) * 0.5)
+    let a = (sx - 320.0 + c.px.to_f32()) / 24.0
+    let b = (sy - 172.0 + c.py.to_f32()) / 12.0
+    ((a + b) * 0.5, (b - a) * 0.5)
 }
 
 pub struct Scene {

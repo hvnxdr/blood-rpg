@@ -138,8 +138,9 @@ pub fn Fx.tick(mut f: Fx, dt: f32) {
     f.floats.retain { t => t.t < 0.9 }
 }
 
-/// How far to move the camera this frame.
-pub fn Fx.jolt(mut f: Fx) -> (f32, f32) {
-    let k = f.shake * 9.0
-    (f.rng.range_f32(0.0 - k, k + 0.001), f.rng.range_f32(0.0 - k, k + 0.001))
+/// How many pixels to knock the view by this frame. Exactly zero when nothing is shaking.
+pub fn Fx.jolt(mut f: Fx) -> (i64, i64) {
+    if f.shake <= 0.0 { return (0, 0) }
+    let k = f.shake * 7.0
+    (f.rng.range_f32(0.0 - k, k).round().to_i64(), f.rng.range_f32(0.0 - k, k).round().to_i64())
 }
