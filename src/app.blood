@@ -659,14 +659,14 @@ priv fn App.tooltip(a: App, mut c: rpg.gfx.Canvas) {
         _ => .None,
     }
     let .Some(item) = it else { return }
-    let lines = item.lines()
+    let lines = rpg.items.describe(item.mods)
     let bag = spot is .Bag(_)
     let x = card(mut c, BAG_X - 4, a.mouse_y.to_i64() - 20, item, lines, if bag { "Click: equip   Right click: drop" } else { "Click: take off" })
     // Show what is worn now beside something from the bag.
     if bag {
         let slot = rpg.items.slot_index(item.slot)
         if a.game.hero.worn[slot] is .Some(w) {
-            let _ = card(mut c, x - 4, a.mouse_y.to_i64() - 20, w, w.lines(), "Worn now")
+            let _ = card(mut c, x - 4, a.mouse_y.to_i64() - 20, w, rpg.items.describe(w.mods), "Worn now")
         }
     }
 }

@@ -204,23 +204,12 @@ pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
     Item { name, slot, rarity, mods, base }
 }
 
-/// Tooltip lines for an item: how it swings, then its numbers.
-pub fn Item.lines(it: Item) -> Vec<str> {
-    let out: Vec<str> = match it.arm() {
-        .Fists => [],
-        .Sword => ["Quick swings, more critical hits"],
-        .Axe => ["Slow swings that hit all in front", "Stuns heavy enemies sooner"],
-    }
-    for l in describe(it.mods) { out.push(l.clone()) }
-    out
-}
-
 /// What to call the kind of item under its name.
 pub fn Item.kind_name(it: Item) -> str {
     match it.arm() { .Fists => slot_name(it.slot), .Sword => "Sword", .Axe => "Axe" }
 }
 
-/// Tooltip lines for numbers alone.
+/// Tooltip lines for the numbers on an item.
 pub fn describe(m: Mods) -> Vec<str> {
     let out: Vec<str> = []
     if m.dmg_max > 0 { out.push("Damage ${m.dmg_min}-${m.dmg_max}") }
