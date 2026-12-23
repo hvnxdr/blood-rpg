@@ -1,0 +1,89 @@
+/// Floor and wall sprites, drawn once at startup.
+namespace rpg.tiles
+
+pub const WALL: i64 = 44
+pub const STUB: i64 = 9
+
+pub struct Tiles {
+    pub floors: Vec<rpg.gfx.Image>
+    pub walls: Vec<rpg.gfx.Image>
+    pub stubs: Vec<rpg.gfx.Image>
+}
+
+/// A repeatable random number from 0 to 1 for a pair of whole numbers.
+pub fn noise(x: i64, y: i64, salt: u64) -> f32 {
+    let w = std.rand.splitmix_word((x + 4096).to_u64() * 8192 + (y + 4096).to_u64(), salt)
+    (w % 1024).to_f32() / 1024.0
+}
+
+pub fn build() -> Tiles {
+    let t = Tiles { floors: [], walls: [], stubs: [] }
+    for i in 0..8u64 { t.floors.push(floor(i)) }
+    for i in 0..4u64 {
+        t.walls.push(block(WALL, i))
+        t.stubs.push(block(STUB, i))
+    }
+    t
+}
+
+priv fn floor(kind: u64) -> rpg.gfx.Image {
+    let im = rpg.gfx.Image.new(48, 24)
+    // Most tiles are four slabs; some are one big slab or two long ones.
+    let nu: f32 = if kind == 3 { 1.0 } else { 2.0 }
+    let nv: f32 = if kind == 3 || kind == 5 { 1.0 } else { 2.0 }
+    for y in 0..24i64 {
+        for x in 0..48i64 {
+            let a = (x.to_f32() + 0.5 - 24.0) / 24.0
+            let b = (y.to_f32() + 0.5) / 12.0
+            let u = (a + b) * 0.5
+            let v = (b - a) * 0.5
+            if u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0 { continue }
+            let su = (u * nu).floor()
+            let sv = (v * nv).floor()
+            let slab = noise(su.to_i64(), sv.to_i64(), kind + 11)
+            let fu = u * nu - su
+            let fv = v * nv - sv
+            let k = 98.0 + slab * 20.0 + noise(x, y, kind + 40) * 12.0
+            if fu < 0.06 * nu || fv < 0.06 * nv { k *= 0.6 } else if fu > 1.0 - 0.05 * nu || fv > 1.0 - 0.05 * nv { k *= 1.12 }
+            // Cracks on a couple of the variants.
+            if (kind == 6 || kind == 2) && (fu - 0.3 - (fv * 9.0).sin() * 0.08).abs() < 0.035 { k *= 0.62 }
+            im.set(x, y, rpg.gfx.rgb(k, k * 0.93, k * 0.86))
+        }
+    }
+    im
+}
+
+/// A solid cell: a dark top and two brick faces.
+priv fn block(tall: i64, kind: u64) -> rpg.gfx.Image {
+    let im = rpg.gfx.Image.new(48, 24 + tall)
+    for y in 0..24 + tall {
+        for x in 0..48i64 {
+            let a = (x.to_f32() + 0.5 - 24.0) / 24.0
+            let b = (y.to_f32() + 0.5) / 12.0
+            let u = (a + b) * 0.5
+            let v = (b - a) * 0.5
+            if u >= 0.0 && v >= 0.0 && u < 1.0 && v < 1.0 {
+                let k = 46.0 + noise(x, y, kind + 70) * 9.0
+                if u > 0.93 || v > 0.93 { k += 34.0 }
+                im.set(x, y, rpg.gfx.rgb(k, k * 0.95, k * 0.95))
+                continue
+            }
+            // How far below the top edge this pixel is, straight down the face.
+            let left = x < 24
+            let edge = if left { 12.0 + (x.to_f32() + 0.5) * 0.5 } else { 24.0 - (x.to_f32() + 0.5 - 24.0) * 0.5 }
+            let down = y.to_f32() + 0.5 - edge
+            if down < 0.0 || down >= tall.to_f32() { continue }
+            let along = if left { x } else { x - 24 }
+            let course = (down / 7.3).to_i64()
+            let shift: i64 = if course % 2 == 0 { 0 } else { 6 }
+            let brick = (along + shift) / 12
+            let tone = noise(brick + course * 7, if left { 1 } else { 2 }, kind + 90)
+            let k = (if left { 104.0 } else { 78.0 }) + tone * 26.0 + noise(x, y, kind + 91) * 10.0
+            let seam = down - course.to_f32() * 7.3
+            if seam < 1.0 || (along + shift) % 12 == 0 { k *= 0.55 } else if seam < 2.0 { k *= 1.14 }
+            k *= 1.08 - down / tall.to_f32() * 0.28
+            im.set(x, y, rpg.gfx.rgb(k, k * 0.9, k * 0.83))
+        }
+    }
+    im
+}

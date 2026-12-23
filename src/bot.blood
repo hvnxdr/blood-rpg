@@ -1,0 +1,71 @@
+/// A simple player. Tests use it to prove a floor can be finished, and `--demo` lets you watch it.
+namespace rpg.bot
+
+pub fn play(mut g: rpg.sim.Game) {
+    if g.phase != .Playing { return }
+    let s = g.hero.stats()
+    if g.hero.points > 0 {
+        let k = g.hero.points % 5
+        g.command(.Spend(if k < 2 { .Vitality } else if k < 4 { .Strength } else { .Dexterity }))
+    }
+    if wear_best(mut g) { return }
+    if g.hero.life < s.life * 0.5 && g.hero.heal <= 0.0 && g.hero.life_potions > 0 { g.command(.DrinkLife) }
+    if g.hero.act != .Ready { return }
+
+    // The nearest monster that has noticed us, else loot, else the nearest monster anywhere.
+    let near: Option<rpg.sim.Monster> = .None
+    let near_d: f32 = 1000.0
+    let any: Option<rpg.sim.Monster> = .None
+    let any_d: i64 = rpg.map.FAR
+    for m in g.mons {
+        if !m.alive() { continue }
+        let d = rpg.sim.dist(g.hero.x, g.hero.y, m.x, m.y)
+        if m.mood != .Idle && d < near_d {
+            near_d = d
+            near = .Some(m)
+        }
+        let walk = g.to_hero.get(rpg.map.idx(rpg.map.cell(m.x), rpg.map.cell(m.y))) ?? 0
+        if m.warden { walk += 500 }
+        if walk < any_d {
+            any_d = walk
+            any = .Some(m)
+        }
+    }
+    if near is .Some(m) {
+        let clear = g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.1)
+        if clear && near_d > 1.6 && near_d < 7.0 && g.hero.mana >= rpg.sim.BOLT_COST {
+            g.command(.Cast { x: m.x, y: m.y })
+        } else {
+            g.command(.Attack(m.id))
+        }
+        return
+    }
+    let loot: Option<u64> = .None
+    let loot_d: f32 = 9.0
+    for d in g.drops {
+        let r = rpg.sim.dist(g.hero.x, g.hero.y, d.x, d.y)
+        let skip = d.loot is .Gear(_) && g.hero.bag.len() >= rpg.sim.BAG
+        if r < loot_d && !skip {
+            loot_d = r
+            loot = .Some(d.id)
+        }
+    }
+    if loot is .Some(id) {
+        g.command(.Loot(id))
+        return
+    }
+    if any is .Some(m) { g.command(.Attack(m.id)) } else { g.command(.Leave) }
+}
+
+/// Put on one better piece, or throw the rest away. True if something changed.
+priv fn wear_best(mut g: rpg.sim.Game) -> bool {
+    if g.hero.bag.len() == 0 { return false }
+    let at = g.hero.bag.len() - 1
+    let slot = rpg.items.slot_index(g.hero.bag[at].slot)
+    let have = if g.hero.worn[slot] is .Some(w) { rpg.items.worth(w.mods) } else { 0 }
+    if rpg.items.worth(g.hero.bag[at].mods) > have {
+        g.command(.Equip(at))
+        return true
+    }
+    false
+}

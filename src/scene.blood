@@ -1,0 +1,299 @@
+/// Draws the dungeon and everything in it.
+namespace rpg.scene
+
+@derive(Copy)
+pub struct Camera { pub x: f32, pub y: f32 }
+
+/// World position to screen pixels. `z` is height above the floor, in tiles.
+pub fn Camera.at(c: Camera, x: f32, y: f32, z: f32) -> (i64, i64) {
+    let sx = (x - y - (c.x - c.y)) * 24.0 + 320.0
+    let sy = (x + y - (c.x + c.y)) * 12.0 + 172.0 - z * 29.4
+    (sx.floor().to_i64(), sy.floor().to_i64())
+}
+
+pub fn Camera.world(c: Camera, sx: f32, sy: f32) -> (f32, f32) {
+    let a = (sx - 320.0) / 24.0
+    let b = (sy - 172.0) / 12.0
+    (c.x + (a + b) * 0.5, c.y + (b - a) * 0.5)
+}
+
+pub struct Scene {
+    tiles: rpg.tiles.Tiles
+    pub fig: rpg.figure.Figure
+    /// How visible each cell is, eased so rooms fade in.
+    glow: Vec<f32>
+    grid: Vec<f32> = []
+    lights: Vec<rpg.gfx.Light> = []
+}
+
+pub fn Scene.new() -> Scene {
+    Scene { tiles: rpg.tiles.build(), fig: rpg.figure.Figure.new(), glow: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), 0.0f32) }
+}
+
+pub fn Scene.reset(mut s: Scene) {
+    for g in mut s.glow { g = 0.0 }
+}
+
+pub fn Scene.tick(mut s: Scene, g: rpg.sim.Game) {
+    for i in 0..s.glow.len() {
+        let want: f32 = if g.visible[i] { 1.0 } else if g.level.seen[i] { 0.3 } else { 0.0 }
+        s.glow[i] += (want - s.glow[i]) * 0.12
+    }
+}
+
+@derive(Copy)
+enum What { Wall { x: i64, y: i64 }, Mon { i: u64 }, Hero, Bolt { i: u64 } }
+
+@derive(Copy)
+struct Draw { key: f32, what: What }
+
+pub fn rarity_color(r: rpg.items.Rarity) -> u32 {
+    match r { .Normal => 0xe0dcd0, .Magic => 0x7898ff, .Rare => 0xffe050 }
+}
+
+pub fn outfit(h: rpg.sim.Hero) -> rpg.figure.Outfit {
+    let o = rpg.figure.Outfit {}
+    for w in h.worn {
+        if w is .Some(it) {
+            match it.slot {
+                .Weapon => {
+                    o.weapon = it.base + 1
+                    o.axe = it.base % 2 == 1
+                },
+                .Helm => o.helm = it.base + 1,
+                .Armor => o.armor = it.base + 1,
+                .Shield => o.shield = it.base + 1,
+                .Ring => {},
+            }
+        }
+    }
+    o
+}
+
+/// Turn mood and time into attack progress for the model.
+priv fn strike(m: rpg.sim.Monster) -> f32 {
+    let b = rpg.sim.breed(m.kind)
+    match m.mood {
+        .Windup => m.t / b.windup * 0.5,
+        .Recover => if m.t < b.recover * 0.6 { 0.5 + m.t / (b.recover * 0.6) * 0.5 } else { -1.0 },
+        _ => -1.0,
+    }
+}
+
+pub fn Scene.draw(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, f: rpg.fx.Fx, cam: Camera, time: f32, hover: u64) {
+    c.clear(0x040406)
+    let cx = rpg.map.cell(cam.x)
+    let cy = rpg.map.cell(cam.y)
+    s.lights.clear()
+    let me = cam.at(g.hero.x, g.hero.y, 0.5)
+    let flicker = 1.0 + (time * 9.0).sin() * 0.02 + (time * 23.0).sin() * 0.02
+    s.lights.push(rpg.gfx.Light { x: me.0.to_f32(), y: me.1.to_f32(), radius: 250.0, r: 0.98 * flicker, g: 0.82 * flicker, b: 0.62 * flicker })
+
+    let list: Vec<Draw> = []
+    for y in cy - 21..cy + 22 {
+        for x in cx - 21..cx + 22 {
+            if !rpg.map.inside(x, y) { continue }
+            let i = rpg.map.idx(x, y)
+            if s.glow[i] < 0.02 { continue }
+            let p = cam.at(x.to_f32(), y.to_f32(), 0.0)
+            if p.0 < -40 || p.0 > 680 || p.1 < -40 || p.1 > 420 { continue }
+            if g.level.open[i] {
+                let kind = (rpg.tiles.noise(x, y, 5) * 8.0).to_u64()
+                c.blit(s.tiles.floors[kind], p.0 - 24, p.1, (s.glow[i] * 256.0).to_u32())
+            } else {
+                list.push(Draw { key: (x + y).to_f32() + 1.0, what: What.Wall { x, y } })
+            }
+        }
+    }
+    for t in f.stains {
+        if !g.can_see(t.x, t.y) { continue }
+        let p = cam.at(t.x, t.y, 0.0)
+        c.ellipse(p.0, p.1, (t.r * 30.0).to_i64(), (t.r * 15.0).to_i64(), 0x4a0808, 170u32)
+    }
+    s.draw_exit(mut c, g, cam, time)
+    for d in g.drops {
+        if g.can_see(d.x, d.y) { draw_drop(mut c, cam, d, time) }
+    }
+
+    for i in 0..g.mons.len() {
+        let m = g.mons[i]
+        if !g.can_see(m.x, m.y) { continue }
+        // Bodies on the floor go under everyone standing.
+        let low: f32 = if m.alive() { 0.0 } else { 0.7 }
+        list.push(Draw { key: m.x + m.y - low, what: What.Mon(i) })
+    }
+    for i in 0..g.bolts.len() { list.push(Draw { key: g.bolts[i].x + g.bolts[i].y, what: What.Bolt(i) }) }
+    list.push(Draw { key: g.hero.x + g.hero.y, what: .Hero })
+    list.sort_by { a, b => if a.key < b.key { Ordering.Less } else if a.key > b.key { Ordering.Greater } else { Ordering.Equal } }
+    for d in list {
+        match d.what {
+            .Wall { x, y } => s.draw_wall(mut c, g, cam, x, y),
+            .Mon(i) => s.draw_monster(mut c, g.mons[i], cam, time, hover),
+            .Bolt(i) => s.draw_bolt(mut c, g.bolts[i], cam),
+            .Hero => s.draw_hero(mut c, g, cam, time),
+        }
+    }
+    for t in g.level.torches { s.torch_light(t, cam, time) }
+    for q in f.parts {
+        if q.glow { continue }
+        let p = cam.at(q.x, q.y, q.z)
+        c.rect(p.0, p.1, 2, 2, q.color)
+    }
+
+    c.light(s.lights, (0.13, 0.13, 0.19), mut s.grid)
+
+    // Things that give off light are drawn after the darkness.
+    for t in g.level.torches { s.draw_flame(mut c, t, cam, time) }
+    for q in f.parts {
+        if !q.glow { continue }
+        let p = cam.at(q.x, q.y, q.z)
+        c.shade(p.0 - 1, p.1 - 1, 3, 3, q.color, 90u32)
+        c.put(p.0, p.1, q.color)
+    }
+    for b in g.bolts {
+        if !b.from_hero { continue }
+        let p = cam.at(b.x, b.y, 0.6)
+        c.ellipse(p.0, p.1, 9, 9, 0xff3020, 120u32)
+        c.ellipse(p.0, p.1, 4, 4, 0xffd0a0, 250u32)
+    }
+    for t in f.floats {
+        let p = cam.at(t.x, t.y, 1.25 + t.t * 0.9)
+        c.text_mid(p.0, p.1, t.text, t.color, if t.big { 2 } else { 1 })
+    }
+}
+
+priv fn Scene.draw_wall(s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, x: i64, y: i64) {
+    let pillar = g.level.is_open(x - 1, y) && g.level.is_open(x, y - 1) && g.level.is_open(x + 1, y) && g.level.is_open(x, y + 1)
+    let cut = !pillar && !g.level.is_tall(x, y)
+    let k = (s.glow[rpg.map.idx(x, y)] * 256.0).to_u32()
+    let kind = (rpg.tiles.noise(x, y, 6) * 4.0).to_u64()
+    let p = cam.at(x.to_f32(), y.to_f32(), 0.0)
+    if cut { c.blit(s.tiles.stubs[kind], p.0 - 24, p.1 - rpg.tiles.STUB, k) } else { c.blit(s.tiles.walls[kind], p.0 - 24, p.1 - rpg.tiles.WALL, k) }
+}
+
+/// Where a torch's flame sits on screen.
+priv fn flame_at(t: rpg.map.Torch, cam: Camera) -> (i64, i64) {
+    if t.on_left { cam.at(t.x.to_f32() + 0.5, t.y.to_f32() + 1.05, 0.98) } else { cam.at(t.x.to_f32() + 1.05, t.y.to_f32() + 0.5, 0.98) }
+}
+
+priv fn Scene.torch_light(mut s: Scene, t: rpg.map.Torch, cam: Camera, time: f32) {
+    let k = s.glow[rpg.map.idx(t.x, t.y)]
+    let p = flame_at(t, cam)
+    if k < 0.35 || p.0 < -160 || p.0 > 800 || p.1 < -120 || p.1 > 460 { return }
+    let wob = 0.9 + (time * 11.0 + t.x.to_f32() * 3.0).sin() * 0.05 + (time * 17.0 + t.y.to_f32()).sin() * 0.05
+    let b = (k - 0.3) / 0.7 * wob
+    s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32() + 16.0, radius: 135.0, r: 1.05 * b, g: 0.6 * b, b: 0.24 * b })
+}
+
+priv fn Scene.draw_flame(s: Scene, mut c: rpg.gfx.Canvas, t: rpg.map.Torch, cam: Camera, time: f32) {
+    let k = s.glow[rpg.map.idx(t.x, t.y)]
+    if k < 0.5 { return }
+    let p = flame_at(t, cam)
+    c.rect(p.0 - 1, p.1 + 3, 2, 7, 0x4a3018)
+    c.ellipse(p.0, p.1, 11, 11, 0xff7020, 60u32)
+    let sway = ((time * 13.0 + t.x.to_f32()).sin() * 1.4).to_i64()
+    let tall = 5 + ((time * 19.0 + t.y.to_f32() * 2.0).sin() * 1.8).to_i64()
+    c.ellipse(p.0, p.1, 3, 5, 0xff8020, 230u32)
+    c.ellipse(p.0 + sway, p.1 - tall + 2, 2, 4, 0xffa030, 200u32)
+    c.ellipse(p.0, p.1 + 1, 2, 3, 0xfff0a0, 240u32)
+}
+
+priv fn Scene.draw_exit(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, time: f32) {
+    let x = g.level.exit_x.to_f32()
+    let y = g.level.exit_y.to_f32()
+    if s.glow[rpg.map.idx(g.level.exit_x, g.level.exit_y)] < 0.05 { return }
+    let p = cam.at(x + 0.5, y + 0.5, 0.0)
+    let open = !g.warden_alive()
+    c.ellipse(p.0, p.1, 34, 17, 0x1a1414, 240u32)
+    // Steps going down into the dark.
+    for i in 0..4i64 { c.ellipse(p.0, p.1 + i, 28 - i * 6, 14 - i * 3, if i % 2 == 0 { 0x6a6058 } else { 0x2a2422 }, 230u32) }
+    let beat = 0.8 + (time * 3.0).sin() * 0.2
+    if open {
+        c.ellipse(p.0, p.1 + 2, 14, 7, 0x60a0ff, 200u32)
+        s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32(), radius: 120.0, r: 0.4 * beat, g: 0.75 * beat, b: 1.5 * beat })
+    } else {
+        s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32(), radius: 90.0, r: 1.1 * beat, g: 0.1, b: 0.08 })
+    }
+}
+
+priv fn draw_drop(mut c: rpg.gfx.Canvas, cam: Camera, d: rpg.sim.Drop, time: f32) {
+    // Loot pops up and lands.
+    let hop = std.f32.max(0.0, (std.f32.min(d.t * 3.2, 1.0) * 3.14).sin() * 0.6)
+    let p = cam.at(d.x, d.y, hop)
+    let g = cam.at(d.x, d.y, 0.0)
+    c.ellipse(g.0, g.1 + 1, 7, 3, 0, 110u32)
+    match d.loot {
+        .Gold(_) => {
+            for i in 0..7i64 {
+                let ox = i * 5 % 11 - 5
+                let oy = i * 3 % 5 - 3
+                c.rect(p.0 + ox, p.1 + oy, 3, 2, if i % 2 == 0 { 0xffd040 } else { 0xc89020 })
+            }
+        },
+        .LifePotion => potion(mut c, p.0, p.1 - 4, 0xd02020),
+        .ManaPotion => potion(mut c, p.0, p.1 - 4, 0x3050e0),
+        .Gear(it) => {
+            let col = rarity_color(it.rarity)
+            c.rect(p.0 - 6, p.1 - 5, 12, 6, 0x6a5038)
+            c.rect(p.0 - 6, p.1 - 5, 12, 2, 0x8c6c4a)
+            c.rect(p.0 - 1, p.1 - 5, 2, 6, col)
+            if (time * 2.0 + d.x).sin() > 0.8 { c.rect(p.0 + 3, p.1 - 7, 1, 3, 0xffffff) }
+        },
+    }
+}
+
+pub fn potion(mut c: rpg.gfx.Canvas, x: i64, y: i64, color: u32) {
+    c.ellipse(x, y, 5, 5, 0x201818, 256u32)
+    c.ellipse(x, y, 4, 4, color, 256u32)
+    c.rect(x - 1, y - 7, 3, 3, 0x9a8a70)
+    c.rect(x - 2, y - 2, 1, 2, 0xffffff)
+}
+
+priv fn Scene.draw_monster(mut s: Scene, mut c: rpg.gfx.Canvas, m: rpg.sim.Monster, cam: Camera, time: f32, hover: u64) {
+    let p = cam.at(m.x, m.y, 0.0)
+    let size = m.size()
+    let dead = !m.alive()
+    if !dead { c.ellipse(p.0, p.1, (13.0 * size).to_i64(), (6.5 * size).to_i64(), 0, 130u32) }
+    s.fig.begin(m.face, size, if dead { std.f32.min(m.t * 5.0, 1.5) } else { 0.0 })
+    let q = rpg.figure.Pose { walk: m.walk, moving: m.mood == .Chase, time: time + m.id.to_f32(), strike: if dead { -1.0 } else { strike(m) } }
+    match m.kind {
+        .Ghoul => rpg.figure.ghoul(mut s.fig, q, 0xa05848),
+        .Skeleton => rpg.figure.skeleton(mut s.fig, q, false, 0xd8d0b8),
+        .Archer => rpg.figure.skeleton(mut s.fig, q, true, 0xb8c4c8),
+        .Brute => rpg.figure.brute(mut s.fig, q, if m.warden { 0x8a2c2c } else { 0x8c7a58 }, m.warden),
+    }
+    let tint: u32 = if m.flash > 0.0 { 0xffffff } else { 0x100808 }
+    let k: u32 = if m.flash > 0.0 { 170 } else if dead { 90 } else { 0 }
+    s.fig.draw(mut c, p.0, p.1, tint, k, if m.id == hover && !dead { 0xff6040 } else { 0x0c0808 })
+}
+
+priv fn Scene.draw_hero(mut s: Scene, mut c: rpg.gfx.Canvas, g: rpg.sim.Game, cam: Camera, time: f32) {
+    let h = g.hero
+    let p = cam.at(h.x, h.y, 0.0)
+    let dead = g.phase == .Dead
+    if !dead { c.ellipse(p.0, p.1, 13, 6, 0, 140u32) }
+    s.fig.begin(h.face, 1.08, if dead { std.f32.min(h.act_t * 4.0, 1.5) } else { 0.0 })
+    let along = h.act_t / h.act_len
+    let q = rpg.figure.Pose {
+        walk: h.walk, moving: h.moving, time,
+        strike: if !dead && h.act == .Swing { along } else { -1.0 },
+        cast: if !dead && h.act == .Cast { along } else { -1.0 },
+    }
+    rpg.figure.hero(mut s.fig, q, outfit(h))
+    s.fig.draw(mut c, p.0, p.1, 0xff2020, if h.flash > 0.0 { 110 } else { 0 }, 0x0c0808)
+}
+
+priv fn Scene.draw_bolt(mut s: Scene, mut c: rpg.gfx.Canvas, b: rpg.sim.Bolt, cam: Camera) {
+    let p = cam.at(b.x, b.y, 0.6)
+    if b.from_hero {
+        s.lights.push(rpg.gfx.Light { x: p.0.to_f32(), y: p.1.to_f32() + 14.0, radius: 110.0, r: 1.5, g: 0.45, b: 0.25 })
+        return
+    }
+    // An arrow: a few pixels along its line of flight.
+    let q = cam.at(b.x - b.vx * 0.07, b.y - b.vy * 0.07, 0.6)
+    for i in 0..10i64 {
+        let x = p.0 + (q.0 - p.0) * i / 9
+        let y = p.1 + (q.1 - p.1) * i / 9
+        c.rect(x, y, 2, 2, if i < 2 { 0xffffff } else if i > 7 { 0xc04040 } else { 0xd8c8a0 })
+    }
+}

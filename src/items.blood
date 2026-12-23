@@ -1,0 +1,208 @@
+namespace rpg.items
+
+@derive(Copy, Eq)
+pub enum Slot { Weapon, Helm, Armor, Shield, Ring }
+
+@derive(Copy, Eq)
+pub enum Rarity { Normal, Magic, Rare }
+
+pub const SLOTS: u64 = 5
+
+/// Everything a piece of gear can change. Zero means no effect.
+@derive(Copy)
+pub struct Mods {
+    pub dmg_min: i64 = 0
+    pub dmg_max: i64 = 0
+    pub armor: i64 = 0
+    pub strength: i64 = 0
+    pub dexterity: i64 = 0
+    pub vitality: i64 = 0
+    pub energy: i64 = 0
+    pub life: i64 = 0
+    pub mana: i64 = 0
+    pub haste: i64 = 0
+    pub crit: i64 = 0
+    pub leech: i64 = 0
+}
+
+pub fn Mods.plus(a: Mods, b: Mods) -> Mods {
+    Mods {
+        dmg_min: a.dmg_min + b.dmg_min,
+        dmg_max: a.dmg_max + b.dmg_max,
+        armor: a.armor + b.armor,
+        strength: a.strength + b.strength,
+        dexterity: a.dexterity + b.dexterity,
+        vitality: a.vitality + b.vitality,
+        energy: a.energy + b.energy,
+        life: a.life + b.life,
+        mana: a.mana + b.mana,
+        haste: a.haste + b.haste,
+        crit: a.crit + b.crit,
+        leech: a.leech + b.leech,
+    }
+}
+
+pub struct Item {
+    pub name: str
+    pub slot: Slot
+    pub rarity: Rarity
+    pub mods: Mods
+    /// Which of the slot's base types this is. Picks the icon.
+    pub base: u64
+}
+
+pub fn slot_at(i: u64) -> Slot {
+    match i {
+        0 => .Weapon,
+        1 => .Helm,
+        2 => .Armor,
+        3 => .Shield,
+        _ => .Ring,
+    }
+}
+
+pub fn slot_index(s: Slot) -> u64 {
+    match s {
+        .Weapon => 0,
+        .Helm => 1,
+        .Armor => 2,
+        .Shield => 3,
+        .Ring => 4,
+    }
+}
+
+pub fn slot_name(s: Slot) -> str {
+    match s {
+        .Weapon => "Weapon",
+        .Helm => "Helm",
+        .Armor => "Armor",
+        .Shield => "Shield",
+        .Ring => "Ring",
+    }
+}
+
+priv fn base_name(s: Slot, base: u64) -> str {
+    match s {
+        .Weapon => match base { 0 => "Short Sword", 1 => "Hand Axe", 2 => "Long Sword", _ => "War Axe" },
+        .Helm => match base { 0 => "Leather Cap", 1 => "Iron Helm", _ => "Great Helm" },
+        .Armor => match base { 0 => "Padded Coat", 1 => "Chain Mail", _ => "Plate Mail" },
+        .Shield => match base { 0 => "Buckler", 1 => "Kite Shield", _ => "Tower Shield" },
+        .Ring => "Ring",
+    }
+}
+
+priv fn base_mods(mut r: std.rand.Rng, s: Slot, base: u64) -> Mods {
+    let b = base.to_i64()
+    match s {
+        .Weapon => Mods {
+            dmg_min: 3 + b * 2 + rpg.map.roll(mut r, 0, 1),
+            dmg_max: 6 + b * 4 + rpg.map.roll(mut r, 0, 3),
+            haste: if base == 0 { 8 } else { 0 },
+        },
+        .Helm => Mods { armor: 3 + b * 4 + rpg.map.roll(mut r, 0, 2) },
+        .Armor => Mods { armor: 7 + b * 8 + rpg.map.roll(mut r, 0, 4) },
+        .Shield => Mods { armor: 4 + b * 5 + rpg.map.roll(mut r, 0, 3) },
+        .Ring => Mods {},
+    }
+}
+
+struct Affix { word: str, mods: Mods, prefix: bool }
+
+/// One random affix. `power` runs from about 1 near the start to 5 at the exit.
+priv fn affix(mut r: std.rand.Rng, s: Slot, kind: u64, power: i64) -> Affix {
+    let small = rpg.map.roll(mut r, 1, 1 + power)
+    let big = rpg.map.roll(mut r, 3 + power, 6 + power * 4)
+    match kind {
+        0 => Affix { word: "Bear", mods: Mods { strength: small + 1 }, prefix: false },
+        1 => Affix { word: "Viper", mods: Mods { dexterity: small + 1 }, prefix: false },
+        2 => Affix { word: "Ox", mods: Mods { vitality: small + 1 }, prefix: false },
+        3 => Affix { word: "Owl", mods: Mods { energy: small + 1 }, prefix: false },
+        4 => Affix { word: "Stout", mods: Mods { life: big }, prefix: true },
+        5 => Affix { word: "Azure", mods: Mods { mana: big }, prefix: true },
+        6 => Affix { word: "Swift", mods: Mods { haste: 4 + small * 3 }, prefix: true },
+        7 => Affix { word: "Keen", mods: Mods { crit: 2 + small * 2 }, prefix: true },
+        8 => Affix { word: "Hungering", mods: Mods { leech: 1 + small }, prefix: true },
+        _ => if s == .Weapon {
+            Affix { word: "Cruel", mods: Mods { dmg_min: small, dmg_max: small * 2 }, prefix: true }
+        } else {
+            Affix { word: "Warded", mods: Mods { armor: small * 3 }, prefix: true }
+        },
+    }
+}
+
+const RARE_FIRST: [str; 10] = ["Grave", "Raven", "Blood", "Bone", "Dusk", "Plague", "Storm", "Ash", "Dread", "Wraith"]
+const WEAPON_LAST: [str; 5] = ["Fang", "Edge", "Bane", "Reaver", "Thirst"]
+const ARMOR_LAST: [str; 5] = ["Ward", "Shell", "Guard", "Veil", "Mantle"]
+const RING_LAST: [str; 5] = ["Loop", "Coil", "Knot", "Eye", "Band"]
+
+pub fn starter_sword() -> Item {
+    Item { name: "Rusty Sword", slot: .Weapon, rarity: .Normal, mods: Mods { dmg_min: 3, dmg_max: 6 }, base: 0 }
+}
+
+pub fn random_rarity(mut r: std.rand.Rng) -> Rarity {
+    let n = r.below(100)
+    if n < 12 { .Rare } else if n < 58 { .Magic } else { .Normal }
+}
+
+pub fn forge(mut r: std.rand.Rng, power: i64, want: Rarity) -> Item {
+    let slot = slot_at(r.below(SLOTS))
+    // A plain ring would do nothing.
+    let rarity = if slot == .Ring && want == .Normal { Rarity.Magic } else { want }
+    let kinds: i64 = if slot == .Weapon { 4 } else { 3 }
+    let base = std.num.clamp(rpg.map.roll(mut r, 0, power) - rpg.map.roll(mut r, 0, 1), 0, kinds - 1).to_u64()
+    let mods = base_mods(mut r, slot, base)
+    let plain = base_name(slot, base)
+    let count: i64 = match rarity {
+        .Normal => 0,
+        .Magic => rpg.map.roll(mut r, 1, 2),
+        .Rare => rpg.map.roll(mut r, 3, 4),
+    }
+    let before = ""
+    let after = ""
+    let used: Vec<u64> = []
+    while used.len().to_i64() < count {
+        let kind = r.below(10)
+        if used.contains(kind) { continue }
+        used.push(kind)
+        let a = affix(mut r, slot, kind, power)
+        mods = mods.plus(a.mods)
+        if a.prefix { before = "${a.word} " } else { after = " of the ${a.word}" }
+    }
+    let name = match rarity {
+        .Rare => {
+            let first = RARE_FIRST[r.below(10)]
+            let k = r.below(5)
+            let last = match slot {
+                .Weapon => WEAPON_LAST[k],
+                .Ring => RING_LAST[k],
+                _ => ARMOR_LAST[k],
+            }
+            "$first $last"
+        },
+        _ => "$before$plain$after",
+    }
+    Item { name, slot, rarity, mods, base }
+}
+
+/// Tooltip lines for the numbers on an item.
+pub fn describe(m: Mods) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.dmg_max > 0 { out.push("Damage ${m.dmg_min}-${m.dmg_max}") }
+    if m.armor > 0 { out.push("Armor ${m.armor}") }
+    if m.strength > 0 { out.push("+${m.strength} Strength") }
+    if m.dexterity > 0 { out.push("+${m.dexterity} Dexterity") }
+    if m.vitality > 0 { out.push("+${m.vitality} Vitality") }
+    if m.energy > 0 { out.push("+${m.energy} Energy") }
+    if m.life > 0 { out.push("+${m.life} Life") }
+    if m.mana > 0 { out.push("+${m.mana} Mana") }
+    if m.haste > 0 { out.push("+${m.haste}% Attack speed") }
+    if m.crit > 0 { out.push("+${m.crit}% Critical chance") }
+    if m.leech > 0 { out.push("+${m.leech} Life per hit") }
+    out
+}
+
+/// A rough worth, used by the autoplay bot to compare two items for one slot.
+pub fn worth(m: Mods) -> i64 {
+    (m.dmg_min + m.dmg_max) * 4 + m.armor * 2 + m.strength * 3 + m.dexterity * 2 + m.vitality * 3 + m.energy +
+        m.life + m.mana / 2 + m.haste + m.crit * 2 + m.leech * 5
+}

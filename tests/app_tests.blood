@@ -1,0 +1,96 @@
+namespace rpg.app_tests
+
+fn u32_into(mut b: Vec<u8>, at: u64, v: u32) {
+    for i in 0..4u32 { b[at + i.to_u64()] = (v >> (i * 8u32)).to_u8() }
+}
+
+fn event(kind: u32) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled(128, 0u8)
+    u32_into(mut b, 0, kind)
+    b
+}
+
+test "SDL mouse and key events are decoded" {
+    let m = event(0x400)
+    u32_into(mut m, 28, std.f32.to_bits(12.5))
+    u32_into(mut m, 32, std.f32.to_bits(99.0))
+    let got = rpg.sdl.decode(m)
+    assert got is .Game(rpg.app.Input.Mouse { x, y }) && x == 12.5 && y == 99.0
+    let k = event(0x300)
+    u32_into(mut k, 24, 12)
+    assert rpg.sdl.decode(k) is .Game(rpg.app.Input.Press(.Bag))
+    k[37] = 1
+    assert rpg.sdl.decode(k) is .None
+    assert rpg.sdl.decode(event(0x100)) is .Quit
+}
+
+fn mouse(mut a: rpg.app.App, x: i64, y: i64) {
+    a.input(rpg.app.Input.Mouse { x: x.to_f32(), y: y.to_f32() })
+}
+
+test "screen and world positions convert back and forth" {
+    let cam = rpg.scene.Camera { x: 20.0, y: 31.0 }
+    let p = cam.at(23.5, 29.25, 0.0)
+    let w = cam.world(p.0.to_f32(), p.1.to_f32())
+    assert (w.0 - 23.5).abs() < 0.1 && (w.1 - 29.25).abs() < 0.1
+}
+
+test "holding the left button on the floor walks there" {
+    let a = rpg.app.App.new(3)
+    let x = a.game.hero.x
+    let y = a.game.hero.y
+    mouse(mut a, 320, 220)
+    a.input(.LeftDown)
+    for _ in 0..30 { a.tick() }
+    a.input(.LeftUp)
+    assert rpg.sim.dist(x, y, a.game.hero.x, a.game.hero.y) > 1.0
+    assert a.game.hero.x > x && a.game.hero.y > y
+}
+
+test "clicking a monster attacks it until it dies" {
+    let a = rpg.app.App.new(3)
+    a.game.mons.clear()
+    a.game.mons.push(rpg.sim.Monster { id: 900, kind: .Skeleton, x: a.game.hero.x + 1.6, y: a.game.hero.y, life: 9.0, max_life: 9.0, power: 0.1 })
+    a.tick()
+    mouse(mut a, 320 + 38, 172 + 19 - 14)
+    a.input(.LeftDown)
+    for _ in 0..400 {
+        a.tick()
+        // Follow it, as a player would.
+        if a.game.find(900) is .Some(i) {
+            let p = a.cam.at(a.game.mons[i].x, a.game.mons[i].y, 0.5)
+            mouse(mut a, p.0, p.1)
+        }
+    }
+    assert a.game.kills == 1
+}
+
+test "clicking a bag cell equips it, and a panel click does not move the hero" {
+    let a = rpg.app.App.new(3)
+    a.game.hero.bag.push(rpg.items.Item { name: "Test Helm", slot: .Helm, rarity: .Normal, mods: rpg.items.Mods { armor: 9 }, base: 1 })
+    a.input(rpg.app.Input.Press(.Bag))
+    mouse(mut a, 446 + 9 + 5, 12 + 126 + 5)
+    assert a.spot() == rpg.app.Spot.Bag(0)
+    a.input(.LeftDown)
+    a.input(.LeftUp)
+    assert a.game.hero.bag.is_empty() && a.game.hero.worn[1].is_some()
+    assert a.game.hero.goal == .None
+}
+
+test "drawing never leaves the canvas, whatever the bot does" {
+    let a = rpg.app.App.new(11)
+    a.bot = true
+    a.bag_open = true
+    a.sheet_open = true
+    let c = rpg.gfx.Canvas.new()
+    let out: Vec<f32> = []
+    for i in 0..3600u64 {
+        a.tick()
+        if i % 40 == 0 {
+            a.draw(mut c)
+            a.sound.mix(735, mut out)
+            for s in out { assert s >= -1.0 && s <= 1.0 }
+        }
+    }
+    assert c.px.len() == 640 * 360
+}

@@ -1,0 +1,197 @@
+namespace rpg
+
+const USAGE: str = "usage: blood-rpg [--seed N] [--demo] [--mute]
+       blood-rpg --simulate N       let the bot play N floors and print the results
+       blood-rpg --shot FILE SECS   let the bot play, then save the screen as a BMP
+                                    (--bag and --sheet open the panels)
+"
+
+struct Options {
+    seed: u64
+    demo: bool = false
+    mute: bool = false
+    simulate: u64 = 0
+    shot: str = ""
+    secs: u64 = 0
+    bag: bool = false
+    sheet: bool = false
+}
+
+priv fn number(args: Vec<str>, i: u64) -> u64 fails { std.Malformed } {
+    if i >= args.len() { fail std.Malformed { at: i } }
+    std.num.parse_u64(args[i]) catch {
+        std.Malformed { .. } => fail std.Malformed { at: i },
+        std.Overflow { .. } => fail std.Malformed { at: i },
+    }
+}
+
+priv fn parse(args: Vec<str>, seed: u64) -> Options fails { std.Malformed } {
+    let o = Options { seed }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--demo" {
+            o.demo = true
+        } else if a == "--mute" {
+            o.mute = true
+        } else if a == "--bag" {
+            o.bag = true
+        } else if a == "--sheet" {
+            o.sheet = true
+        } else if a == "--seed" {
+            i += 1
+            o.seed = number(args, i)?
+        } else if a == "--simulate" {
+            i += 1
+            o.simulate = number(args, i)?
+        } else if a == "--shot" {
+            if i + 2 >= args.len() { fail std.Malformed { at: i } }
+            o.shot = args[i + 1].clone()
+            o.secs = number(args, i + 2)?
+            i += 2
+        } else {
+            fail std.Malformed { at: i }
+        }
+        i += 1
+    }
+    o
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let seed = std.sys.Clock.now() / 1000 % 1_000_000
+        let parsed = try parse(args, seed)
+        let .Ok(o) = parsed else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        if o.simulate > 0 {
+            let sent = try std.sys.Stdio.write_out(rpg.balance.report(o.simulate))
+            return if sent.is_ok() { 0 } else { 1 }
+        }
+        if o.shot.len() > 0 { return shot(o) }
+        provide { rpg.sdl.Sdl } { play(o) }
+    }
+}
+
+/// Run without a window and save the last frame.
+priv fn shot(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let app = rpg.app.App.new(o.seed)
+    app.bot = o.secs > 0
+    app.help = o.secs == 0
+    for _ in 0..std.num.max(o.secs * 60, 30) { app.tick() }
+    app.bag_open = o.bag
+    app.sheet_open = o.sheet
+    if o.bag { app.input(rpg.app.Input.Mouse { x: 470.0, y: 150.0 }) }
+    let canvas = rpg.gfx.Canvas.new()
+    app.draw(mut canvas)
+    let saved = try std.sys.Fs.write(o.shot, bmp(canvas))
+    if saved.is_ok() { return 0 }
+    std.sys.Stdio.eprintln("could not write ${o.shot}")
+    1
+}
+
+priv fn bmp(c: rpg.gfx.Canvas) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(54 + c.px.len() * 4)
+    let size = c.px.len().to_u32() * 4
+    b.push_str("BM")
+    b.push_u32_le(54 + size)
+    b.push_u32_le(0)
+    b.push_u32_le(54)
+    b.push_u32_le(40)
+    b.push_u32_le(rpg.gfx.W.to_u32())
+    // A negative height means the rows run from the top down.
+    b.push_u32_le((0 - rpg.gfx.H).to_u32())
+    b.push_u16_le(1)
+    b.push_u16_le(32)
+    b.push_u32_le(0)
+    b.push_u32_le(size)
+    for _ in 0..4 { b.push_u32_le(0) }
+    for p in c.px { b.push_u32_le(p) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn complain(what: str) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
+    let why = rpg.sdl.Sdl.error().to_str() ?? "unknown error"
+    std.sys.Stdio.eprintln("$what: $why")
+    1
+}
+
+priv fn play(o: Options) -> u8 needs { rpg.sdl.Sdl, std.sys.Stdio } {
+    if !rpg.sdl.Sdl.init(rpg.sdl.INIT_VIDEO) { return complain("could not start SDL") }
+    defer rpg.sdl.Sdl.quit()
+    let .Some(window) = rpg.sdl.Sdl.create_window(c"Blood RPG", 1280i32, 720i32, rpg.sdl.RESIZABLE) else { return complain("could not open a window") }
+    defer rpg.sdl.Sdl.destroy_window(window)
+    let .Some(renderer) = rpg.sdl.Sdl.create_renderer(window, .None) else { return complain("could not start drawing") }
+    let _ = rpg.sdl.Sdl.set_vsync(renderer, 1i32)
+    let w = rpg.gfx.W.to_i32()
+    let h = rpg.gfx.H.to_i32()
+    let _ = rpg.sdl.Sdl.set_logical(renderer, w, h, rpg.sdl.LETTERBOX)
+    let .Some(texture) = rpg.sdl.Sdl.create_texture(renderer, rpg.sdl.XRGB8888, rpg.sdl.STREAMING, w, h) else { return complain("could not create the screen texture") }
+    // Pixel-art scaling keeps pixels even at odd window sizes, but needs SDL 3.4.
+    if !rpg.sdl.Sdl.set_scale_mode(texture, rpg.sdl.PIXELART) { let _ = rpg.sdl.Sdl.set_scale_mode(texture, rpg.sdl.NEAREST) }
+
+    // The game is playable without sound, so a missing audio device is not an error.
+    let spec: [i32; 3] = [rpg.sdl.F32LE, 1, rpg.sfx.RATE.to_i32()]
+    let speaker: Option<std.ffi.MutPtr<u8>> = if o.mute || !rpg.sdl.Sdl.init(rpg.sdl.INIT_AUDIO) {
+        .None
+    } else {
+        rpg.sdl.Sdl.open_audio(rpg.sdl.DEFAULT_SPEAKER, spec, .None, .None)
+    }
+    if speaker is .Some(out) { let _ = rpg.sdl.Sdl.resume_audio(out) }
+
+    let app = rpg.app.App.new(o.seed)
+    app.bot = o.demo
+    app.help = !o.demo
+    let canvas = rpg.gfx.Canvas.new()
+    let event: Vec<u8> = Vec.filled(128, 0u8)
+    let samples: Vec<f32> = []
+    let full = false
+    let step: u64 = 16_666_667
+    let last = rpg.sdl.Sdl.ticks_ns()
+    let owed: u64 = 0
+    while !app.quit {
+        while rpg.sdl.Sdl.poll(mut event) {
+            let _ = rpg.sdl.Sdl.to_canvas(renderer, mut event)
+            match rpg.sdl.decode(event) {
+                .None => {},
+                .Quit => app.quit = true,
+                .FullScreen => {
+                    full = !full
+                    let _ = rpg.sdl.Sdl.set_fullscreen(window, full)
+                },
+                .Game(i) => app.input(i),
+            }
+        }
+        let now = rpg.sdl.Sdl.ticks_ns()
+        // After a long stall, carry on from here instead of racing to catch up.
+        owed += std.num.min(now - last, step * 5)
+        last = now
+        let stepped = false
+        while owed >= step {
+            app.tick()
+            owed -= step
+            stepped = true
+        }
+        if speaker is .Some(out) {
+            // Keep about 50 ms of sound waiting.
+            let waiting = rpg.sdl.Sdl.queued(out).to_i64() / 4
+            let want = rpg.sfx.RATE / 20
+            if waiting < want {
+                app.sound.mix((want - waiting).to_u64(), mut samples)
+                let _ = rpg.sdl.Sdl.put_audio(out, samples, (samples.len() * 4).to_i32())
+            }
+        }
+        if stepped {
+            app.draw(mut canvas)
+            let _ = rpg.sdl.Sdl.update_texture(texture, .None, canvas.px, w * 4i32)
+            let _ = rpg.sdl.Sdl.clear(renderer)
+            let _ = rpg.sdl.Sdl.copy(renderer, texture, .None, .None)
+            let _ = rpg.sdl.Sdl.present(renderer)
+        } else {
+            rpg.sdl.Sdl.delay_ns(1_000_000)
+        }
+    }
+    0
+}

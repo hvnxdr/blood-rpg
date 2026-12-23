@@ -1,0 +1,149 @@
+/// Every sound is made from sine waves and noise at startup, then mixed here.
+namespace rpg.sfx
+
+pub const RATE: i64 = 44100
+
+struct Voice { clip: u64, pos: u64, gain: f32 }
+
+pub struct Mixer {
+    clips: Vec<Vec<f32>>
+    voices: Vec<Voice> = []
+    drone: f32 = 0.0
+    rng: std.rand.Rng
+}
+
+/// The recipe for one sound.
+@derive(Copy)
+struct Recipe {
+    secs: f32
+    /// Pitch at the start and the end, in hertz.
+    from: f32 = 0.0
+    to: f32 = 0.0
+    tone: f32 = 0.0
+    noise: f32 = 0.0
+    /// 0 to 1: how dull the noise is.
+    soft: f32 = 0.0
+    decay: f32 = 6.0
+    /// Adds a second note this many times higher, half way through.
+    then: f32 = 0.0
+}
+
+const SWING: u64 = 0
+const HIT: u64 = 1
+const CRIT: u64 = 2
+const KILL: u64 = 3
+const HURT: u64 = 4
+const CAST: u64 = 5
+const BURST: u64 = 6
+const SHOOT: u64 = 7
+const COIN: u64 = 8
+const PICK: u64 = 9
+const DROP: u64 = 10
+const RARE: u64 = 11
+const DRINK: u64 = 12
+const LEVEL: u64 = 13
+const EQUIP: u64 = 14
+const REFUSE: u64 = 15
+const STEP: u64 = 16
+const GROWL: u64 = 17
+const DOOM: u64 = 18
+
+const RECIPES: [Recipe; 19] = [
+    Recipe { secs: 0.16, noise: 0.35, soft: 0.6, decay: 5.0 },
+    Recipe { secs: 0.14, from: 190.0, to: 70.0, tone: 0.5, noise: 0.5, soft: 0.4, decay: 7.0 },
+    Recipe { secs: 0.26, from: 260.0, to: 50.0, tone: 0.7, noise: 0.7, soft: 0.2, decay: 6.0 },
+    Recipe { secs: 0.42, from: 150.0, to: 38.0, tone: 0.6, noise: 0.5, soft: 0.7, decay: 5.0 },
+    Recipe { secs: 0.2, from: 130.0, to: 80.0, tone: 0.7, noise: 0.3, soft: 0.5, decay: 6.0 },
+    Recipe { secs: 0.34, from: 320.0, to: 900.0, tone: 0.3, noise: 0.3, soft: 0.5, decay: 4.0 },
+    Recipe { secs: 0.3, from: 240.0, to: 45.0, tone: 0.5, noise: 0.6, soft: 0.5, decay: 6.0 },
+    Recipe { secs: 0.12, from: 700.0, to: 300.0, tone: 0.2, noise: 0.25, soft: 0.2, decay: 8.0 },
+    Recipe { secs: 0.24, from: 1900.0, to: 1900.0, tone: 0.3, decay: 7.0, then: 1.33 },
+    Recipe { secs: 0.12, from: 520.0, to: 700.0, tone: 0.3, decay: 7.0 },
+    Recipe { secs: 0.14, from: 900.0, to: 500.0, tone: 0.25, noise: 0.15, decay: 8.0 },
+    Recipe { secs: 0.9, from: 660.0, to: 660.0, tone: 0.4, decay: 3.5, then: 1.5 },
+    Recipe { secs: 0.36, from: 260.0, to: 520.0, tone: 0.35, noise: 0.08, soft: 0.8, decay: 3.0 },
+    Recipe { secs: 1.2, from: 440.0, to: 440.0, tone: 0.5, decay: 3.0, then: 1.5 },
+    Recipe { secs: 0.14, from: 420.0, to: 300.0, tone: 0.2, noise: 0.3, soft: 0.3, decay: 7.0 },
+    Recipe { secs: 0.16, from: 120.0, to: 100.0, tone: 0.4, decay: 5.0 },
+    Recipe { secs: 0.06, noise: 0.16, soft: 0.85, decay: 6.0 },
+    Recipe { secs: 0.4, from: 95.0, to: 60.0, tone: 0.4, noise: 0.2, soft: 0.85, decay: 3.0 },
+    Recipe { secs: 1.8, from: 110.0, to: 32.0, tone: 0.8, noise: 0.3, soft: 0.8, decay: 2.5 },
+]
+
+priv fn cook(r: Recipe, mut rng: std.rand.Rng) -> Vec<f32> {
+    let n = (r.secs * RATE.to_f32()).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let phase: f32 = 0.0
+    let low: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / n.to_f32()
+        let hz = r.from + (r.to - r.from) * t
+        if r.then > 0.0 && t > 0.3 { hz *= r.then }
+        phase += hz / RATE.to_f32()
+        phase -= phase.floor()
+        let body = (phase * 6.2831853).sin() + (phase * 12.5663706).sin() * 0.35
+        low += (rng.range_f32(-1.0, 1.0) - low) * (1.0 - r.soft * 0.95)
+        // A short fade in stops the click at the start.
+        let rise = std.f32.min(i.to_f32() / 60.0, 1.0)
+        let fade = (0.0 - r.decay * t).exp() * (1.0 - t)
+        out.push((body * r.tone + low * r.noise * (1.0 + r.soft * 2.0)) * rise * fade)
+    }
+    out
+}
+
+pub fn Mixer.new() -> Mixer {
+    let rng = std.rand.seeded(5)
+    let clips: Vec<Vec<f32>> = []
+    for i in 0..19u64 { clips.push(cook(RECIPES[i], mut rng)) }
+    Mixer { clips: move clips, rng }
+}
+
+priv fn Mixer.play(mut m: Mixer, clip: u64, gain: f32) {
+    if m.voices.len() < 24 { m.voices.push(Voice { clip, pos: 0, gain }) }
+}
+
+pub fn Mixer.cue(mut m: Mixer, c: rpg.sim.Cue) {
+    match c.kind {
+        .Swing => m.play(SWING, 0.5),
+        .Hit => m.play(HIT, 0.6),
+        .Crit => m.play(CRIT, 0.8),
+        .Kill => m.play(KILL, 0.6),
+        .WardenKill | .Died => m.play(DOOM, 0.9),
+        .Hurt => m.play(HURT, 0.7),
+        .Cast => m.play(CAST, 0.5),
+        .BoltHit => m.play(BURST, 0.5),
+        .Shoot => m.play(SHOOT, 0.5),
+        .Gold => m.play(COIN, 0.4),
+        .Pickup => m.play(PICK, 0.5),
+        .DropGear => m.play(DROP, 0.4),
+        .DropRare => m.play(RARE, 0.6),
+        .Drink => m.play(DRINK, 0.5),
+        .LevelUp | .Won => m.play(LEVEL, 0.7),
+        .Equip => m.play(EQUIP, 0.5),
+        .Refuse => m.play(REFUSE, 0.4),
+        .Step => m.play(STEP, 0.3),
+        .Wake => m.play(if c.n == 1 { DOOM } else { GROWL }, 0.5),
+    }
+}
+
+/// Append `n` mixed samples to `out`: a low drone with every playing sound on top.
+pub fn Mixer.mix(mut m: Mixer, n: u64, mut out: Vec<f32>) {
+    out.clear()
+    for _ in 0..n {
+        m.drone += 1.0 / RATE.to_f32()
+        if m.drone >= 20.0 { m.drone -= 20.0 }
+        let t = m.drone * 6.2831853
+        // Whole numbers of cycles in 20 seconds, so the loop has no seam.
+        let swell = 0.6 + (t * 0.1).sin() * 0.4
+        out.push(((t * 55.0).sin() + (t * 55.35).sin() * 0.8 + (t * 82.4).sin() * 0.35) * 0.028 * swell)
+    }
+    for v in mut m.voices {
+        let left = m.clips[v.clip].len() - v.pos
+        let count = std.num.min(left, n)
+        for i in 0..count { out[i] += m.clips[v.clip][v.pos + i] * v.gain }
+        v.pos += count
+    }
+    let clips = m.clips
+    m.voices.retain { v => v.pos < clips[v.clip].len() }
+    for s in mut out { s = std.f32.min(std.f32.max(s, -1.0), 1.0) }
+}

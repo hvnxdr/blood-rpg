@@ -1,0 +1,216 @@
+/// A software canvas. Colours are `0xRRGGBB`; image pixels use the top byte as coverage.
+namespace rpg.gfx
+
+pub const W: i64 = 640
+pub const H: i64 = 360
+
+pub struct Canvas { pub px: Vec<u32> }
+
+pub struct Image { pub w: i64, pub h: i64, pub px: Vec<u32> }
+
+pub fn Canvas.new() -> Canvas { Canvas { px: Vec.filled((W * H).to_u64(), 0u32) } }
+
+pub fn Image.new(w: i64, h: i64) -> Image { Image { w, h, px: Vec.filled((w * h).to_u64(), 0u32) } }
+
+pub fn Image.set(mut im: Image, x: i64, y: i64, c: u32) {
+    if x >= 0 && y >= 0 && x < im.w && y < im.h { im.px[(y * im.w + x).to_u64()] = c | 0xff000000 }
+}
+
+pub fn rgb(r: f32, g: f32, b: f32) -> u32 {
+    let ri = std.f32.min(std.f32.max(r, 0.0), 255.0).to_u32()
+    let gi = std.f32.min(std.f32.max(g, 0.0), 255.0).to_u32()
+    let bi = std.f32.min(std.f32.max(b, 0.0), 255.0).to_u32()
+    (ri << 16u32) | (gi << 8u32) | bi
+}
+
+/// Multiply a colour by `k / 256`, clamping at white.
+pub fn scale(c: u32, k: u32) -> u32 {
+    let r = std.num.min(((c >> 16u32) & 255u32) * k >> 8u32, 255u32)
+    let g = std.num.min(((c >> 8u32) & 255u32) * k >> 8u32, 255u32)
+    let b = std.num.min((c & 255u32) * k >> 8u32, 255u32)
+    (r << 16u32) | (g << 8u32) | b
+}
+
+/// Mix `a` towards `b` by `k / 256`.
+pub fn mix(a: u32, b: u32, k: u32) -> u32 {
+    let j = 256u32 - k
+    let r = (((a >> 16u32) & 255u32) * j + ((b >> 16u32) & 255u32) * k) >> 8u32
+    let g = (((a >> 8u32) & 255u32) * j + ((b >> 8u32) & 255u32) * k) >> 8u32
+    let l = ((a & 255u32) * j + (b & 255u32) * k) >> 8u32
+    (r << 16u32) | (g << 8u32) | l
+}
+
+pub fn Canvas.clear(mut c: Canvas, color: u32) {
+    for p in mut c.px { p = color }
+}
+
+pub fn Canvas.put(mut c: Canvas, x: i64, y: i64, color: u32) {
+    if x >= 0 && y >= 0 && x < W && y < H { c.px[(y * W + x).to_u64()] = color }
+}
+
+pub fn Canvas.blend(mut c: Canvas, x: i64, y: i64, color: u32, k: u32) {
+    if x >= 0 && y >= 0 && x < W && y < H {
+        let i = (y * W + x).to_u64()
+        c.px[i] = mix(c.px[i], color, k)
+    }
+}
+
+pub fn Canvas.rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32) { c.shade(x, y, w, h, color, 256u32) }
+
+/// Fill a rectangle with `color` at `k / 256` strength.
+pub fn Canvas.shade(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32, k: u32) {
+    let x0 = std.num.max(x, 0)
+    let x1 = std.num.min(x + w, W)
+    for yy in std.num.max(y, 0)..std.num.min(y + h, H) {
+        let i = (yy * W + x0).to_u64()
+        for _ in x0..x1 {
+            c.px[i] = mix(c.px[i], color, k)
+            i += 1
+        }
+    }
+}
+
+pub fn Canvas.frame(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    c.rect(x, y, w, 1, color)
+    c.rect(x, y + h - 1, w, 1, color)
+    c.rect(x, y, 1, h, color)
+    c.rect(x + w - 1, y, 1, h, color)
+}
+
+/// A soft-edged flat ellipse, for shadows, blood and glows.
+pub fn Canvas.ellipse(mut c: Canvas, cx: i64, cy: i64, rx: i64, ry: i64, color: u32, k: u32) {
+    if rx < 1 || ry < 1 { return }
+    for y in -ry..ry + 1 {
+        for x in -rx..rx + 1 {
+            let u = x.to_f32() / rx.to_f32()
+            let v = y.to_f32() / ry.to_f32()
+            let d = u * u + v * v
+            if d < 1.0 { c.blend(cx + x, cy + y, color, (k.to_f32() * (if d < 0.6 { 1.0 } else { (1.0 - d) * 2.5 })).to_u32()) }
+        }
+    }
+}
+
+/// Draw an image with every pixel dimmed to `k / 256`.
+pub fn Canvas.blit(mut c: Canvas, im: Image, x: i64, y: i64, k: u32) {
+    let x0 = std.num.max(0i64, 0 - x)
+    let x1 = std.num.min(im.w, W - x)
+    for v in std.num.max(0i64, 0 - y)..std.num.min(im.h, H - y) {
+        for u in x0..x1 {
+            let p = im.px[(v * im.w + u).to_u64()]
+            if p >= 0x80000000 { c.px[((y + v) * W + x + u).to_u64()] = scale(p, k) }
+        }
+    }
+}
+
+/// The first and last used column of a glyph, so text can be spaced by shape.
+priv fn span(ch: u8) -> (u64, u64) {
+    let at = (ch - 32u8).to_u64() * 5
+    let a: u64 = 0
+    let b: u64 = 5
+    while a < 4 && rpg.font.GLYPHS[at + a] == 0u8 { a += 1 }
+    while b > a + 1 && rpg.font.GLYPHS[at + b - 1] == 0u8 { b -= 1 }
+    (a, b)
+}
+
+priv fn printable(ch: u8) -> u8 { if ch < 32u8 || ch > 126u8 { 63u8 } else { ch } }
+
+pub fn text_width(s: str, size: i64) -> i64 {
+    let w: i64 = 0
+    for i in 0..s.len() {
+        let ch = printable(s.byte(i))
+        if ch == 32u8 {
+            w += 3 * size
+        } else {
+            let p = span(ch)
+            w += (p.1 - p.0 + 1).to_i64() * size
+        }
+    }
+    w
+}
+
+/// Draw text with a dark drop shadow. Returns the x after the last glyph.
+pub fn Canvas.text(mut c: Canvas, x: i64, y: i64, s: str, color: u32, size: i64) -> i64 {
+    let at = x
+    for i in 0..s.len() {
+        let ch = printable(s.byte(i))
+        if ch == 32u8 {
+            at += 3 * size
+            continue
+        }
+        let p = span(ch)
+        for col in p.0..p.1 {
+            let bits = rpg.font.GLYPHS[(ch - 32u8).to_u64() * 5 + col]
+            for row in 0..8u8 {
+                if (bits >> row) & 1u8 == 0u8 { continue }
+                let px = at + (col - p.0).to_i64() * size
+                let py = y + row.to_i64() * size
+                c.shade(px + size, py + size, size, size, 0, 200u32)
+                c.rect(px, py, size, size, color)
+            }
+        }
+        at += (p.1 - p.0 + 1).to_i64() * size
+    }
+    at
+}
+
+pub fn Canvas.text_mid(mut c: Canvas, cx: i64, y: i64, s: str, color: u32, size: i64) {
+    let _ = c.text(cx - text_width(s, size) / 2, y, s, color, size)
+}
+
+/// A light in screen space. Its pool is twice as wide as it is tall, to lie flat on the floor.
+@derive(Copy)
+pub struct Light { pub x: f32, pub y: f32, pub radius: f32, pub r: f32, pub g: f32, pub b: f32 }
+
+const LW: i64 = 162
+const LH: i64 = 92
+
+/// Multiply the canvas by the sum of all lights, worked out every 4 pixels and smoothed between.
+pub fn Canvas.light(mut c: Canvas, lights: Vec<Light>, ambient: (f32, f32, f32), mut grid: Vec<f32>) {
+    grid.clear()
+    for _ in 0..LW * LH {
+        grid.push(ambient.0)
+        grid.push(ambient.1)
+        grid.push(ambient.2)
+    }
+    for l in lights {
+        let gx0 = std.num.clamp(((l.x - l.radius) / 4.0).to_i64(), 0, LW - 1)
+        let gx1 = std.num.clamp(((l.x + l.radius) / 4.0).to_i64() + 1, 0, LW - 1)
+        let gy0 = std.num.clamp(((l.y - l.radius * 0.5) / 4.0).to_i64(), 0, LH - 1)
+        let gy1 = std.num.clamp(((l.y + l.radius * 0.5) / 4.0).to_i64() + 1, 0, LH - 1)
+        for gy in gy0..gy1 + 1 {
+            for gx in gx0..gx1 + 1 {
+                let dx = (gx * 4).to_f32() - l.x
+                let dy = ((gy * 4).to_f32() - l.y) * 2.0
+                let f = 1.0 - (dx * dx + dy * dy) / (l.radius * l.radius)
+                if f <= 0.0 { continue }
+                let i = ((gy * LW + gx) * 3).to_u64()
+                grid[i] += l.r * f * f
+                grid[i + 1] += l.g * f * f
+                grid[i + 2] += l.b * f * f
+            }
+        }
+    }
+    let row = (LW * 3).to_u64()
+    for y in 0..H {
+        let fy = (y % 4).to_f32() * 0.25
+        for gx in 0..W / 4 {
+            let i = ((y / 4 * LW + gx) * 3).to_u64()
+            let r0 = grid[i] + (grid[i + row] - grid[i]) * fy
+            let g0 = grid[i + 1] + (grid[i + row + 1] - grid[i + 1]) * fy
+            let b0 = grid[i + 2] + (grid[i + row + 2] - grid[i + 2]) * fy
+            let r1 = grid[i + 3] + (grid[i + row + 3] - grid[i + 3]) * fy
+            let g1 = grid[i + 4] + (grid[i + row + 4] - grid[i + 4]) * fy
+            let b1 = grid[i + 5] + (grid[i + row + 5] - grid[i + 5]) * fy
+            for k in 0..4i64 {
+                let t = k.to_f32() * 0.25
+                let at = (y * W + gx * 4 + k).to_u64()
+                let p = c.px[at]
+                c.px[at] = rgb(
+                    ((p >> 16u32) & 255u32).to_f32() * (r0 + (r1 - r0) * t),
+                    ((p >> 8u32) & 255u32).to_f32() * (g0 + (g1 - g0) * t),
+                    (p & 255u32).to_f32() * (b0 + (b1 - b0) * t),
+                )
+            }
+        }
+    }
+}

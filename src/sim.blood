@@ -1,0 +1,937 @@
+/// The game rules. Nothing here draws, plays sound or reads a clock:
+/// a seed and a list of commands always give the same game.
+namespace rpg.sim
+
+pub const DT: f32 = 0.016666667
+pub const BAG: u64 = 24
+pub const BOLT_COST: f32 = 6.0
+const HERO_R: f32 = 0.24
+const REACH: f32 = 1.25
+
+@derive(Copy, Eq)
+pub enum Kind { Ghoul, Skeleton, Archer, Brute }
+
+@derive(Copy, Eq)
+pub enum Mood { Idle, Chase, Windup, Recover, Dead }
+
+@derive(Copy)
+pub struct Monster {
+    pub id: u64
+    pub kind: Kind
+    /// The guardian of the exit.
+    pub warden: bool = false
+    pub x: f32
+    pub y: f32
+    pub face: f32 = 0.0
+    pub life: f32
+    pub max_life: f32
+    pub power: f32
+    pub mood: Mood = .Idle
+    /// Seconds spent in the current mood.
+    pub t: f32 = 0.0
+    pub walk: f32 = 0.0
+    /// Counts down after a hit, for the white flash.
+    pub flash: f32 = 0.0
+    pub push_x: f32 = 0.0
+    pub push_y: f32 = 0.0
+}
+
+/// Fixed numbers for a monster kind.
+@derive(Copy)
+pub struct Breed {
+    pub life: f32
+    pub dmg_min: i64
+    pub dmg_max: i64
+    pub speed: f32
+    pub range: f32
+    pub windup: f32
+    pub recover: f32
+    pub xp: i64
+    pub size: f32
+}
+
+pub fn breed(k: Kind) -> Breed {
+    match k {
+        .Ghoul => Breed { life: 13.0, dmg_min: 4, dmg_max: 7, speed: 3.0, range: 0.95, windup: 0.28, recover: 0.5, xp: 9, size: 0.8 },
+        .Skeleton => Breed { life: 24.0, dmg_min: 6, dmg_max: 11, speed: 2.2, range: 1.1, windup: 0.4, recover: 0.6, xp: 14, size: 1.0 },
+        .Archer => Breed { life: 16.0, dmg_min: 6, dmg_max: 9, speed: 2.0, range: 6.5, windup: 0.6, recover: 1.1, xp: 15, size: 1.0 },
+        .Brute => Breed { life: 62.0, dmg_min: 13, dmg_max: 21, speed: 1.6, range: 1.35, windup: 0.65, recover: 0.8, xp: 40, size: 1.35 },
+    }
+}
+
+pub fn Monster.name(m: Monster) -> str {
+    if m.warden { return "The Crypt Warden" }
+    match m.kind {
+        .Ghoul => "Ghoul",
+        .Skeleton => "Skeleton",
+        .Archer => "Bone Archer",
+        .Brute => "Flesh Brute",
+    }
+}
+
+pub fn Monster.size(m: Monster) -> f32 {
+    let b = breed(m.kind)
+    if m.warden { b.size * 1.25 } else { b.size }
+}
+
+pub fn Monster.alive(m: Monster) -> bool { m.mood != .Dead }
+
+pub enum Loot {
+    Gold { amount: i64 }
+    LifePotion
+    ManaPotion
+    Gear { item: rpg.items.Item }
+}
+
+pub struct Drop {
+    pub id: u64
+    pub x: f32
+    pub y: f32
+    pub t: f32 = 0.0
+    pub loot: Loot
+}
+
+@derive(Copy)
+pub struct Bolt {
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub dmg: i64
+    pub ttl: f32
+    pub from_hero: bool
+}
+
+/// What the hero is trying to do.
+@derive(Copy, Eq)
+pub enum Goal { None, Move, Attack { id: u64 }, Loot { id: u64 }, Leave }
+
+@derive(Copy, Eq)
+pub enum Act { Ready, Swing, Cast }
+
+pub struct Hero {
+    pub x: f32
+    pub y: f32
+    pub face: f32 = 0.7
+    pub walk: f32 = 0.0
+    pub moving: bool = false
+    pub goal: Goal = .None
+    pub to_x: f32 = 0.0
+    pub to_y: f32 = 0.0
+    pub act: Act = .Ready
+    pub act_t: f32 = 0.0
+    pub act_len: f32 = 0.5
+    pub act_done: bool = false
+    pub act_id: u64 = 0
+    pub aim_x: f32 = 0.0
+    pub aim_y: f32 = 0.0
+    pub life: f32 = 1.0
+    pub mana: f32 = 1.0
+    pub flash: f32 = 0.0
+    pub level: i64 = 1
+    pub xp: i64 = 0
+    pub points: i64 = 0
+    pub strength: i64 = 10
+    pub dexterity: i64 = 10
+    pub vitality: i64 = 10
+    pub energy: i64 = 10
+    pub gold: i64 = 0
+    pub life_potions: i64 = 3
+    pub mana_potions: i64 = 2
+    pub heal: f32 = 0.0
+    pub bag: Vec<rpg.items.Item> = []
+    /// One entry per slot, in `rpg.items.slot_index` order.
+    pub worn: Vec<Option<rpg.items.Item>> = []
+}
+
+/// The hero's numbers after gear and attributes.
+@derive(Copy)
+pub struct Stats {
+    pub strength: i64
+    pub dexterity: i64
+    pub vitality: i64
+    pub energy: i64
+    pub life: f32
+    pub mana: f32
+    pub dmg_min: i64
+    pub dmg_max: i64
+    pub armor: i64
+    pub crit: i64
+    pub leech: i64
+    pub swing: f32
+    pub spell_min: i64
+    pub spell_max: i64
+}
+
+pub fn Hero.stats(h: Hero) -> Stats {
+    let m = rpg.items.Mods {}
+    for w in h.worn {
+        if w is .Some(it) { m = m.plus(it.mods) }
+    }
+    let strength = h.strength + m.strength
+    let dexterity = h.dexterity + m.dexterity
+    let vitality = h.vitality + m.vitality
+    let energy = h.energy + m.energy
+    // Bare hands still do a little.
+    let lo = std.num.max(m.dmg_min, 1)
+    let hi = std.num.max(m.dmg_max, 3)
+    Stats {
+        strength,
+        dexterity,
+        vitality,
+        energy,
+        life: (28 + vitality * 3 + h.level * 6 + m.life).to_f32(),
+        mana: (12 + energy * 2 + h.level * 2 + m.mana).to_f32(),
+        dmg_min: lo * (100 + strength * 3) / 100,
+        dmg_max: hi * (100 + strength * 3) / 100,
+        armor: m.armor + dexterity / 4,
+        crit: 3 + dexterity / 4 + m.crit,
+        leech: m.leech,
+        swing: 0.52 / (1.0 + (m.haste + dexterity / 2).to_f32() / 100.0),
+        spell_min: 4 + energy / 3 + h.level,
+        spell_max: 8 + energy / 2 + h.level * 2,
+    }
+}
+
+/// Experience needed to go from `level` to the next one.
+pub fn xp_needed(level: i64) -> i64 { 35 + (level - 1) * 30 }
+
+@derive(Copy, Eq)
+pub enum Stat { Strength, Dexterity, Vitality, Energy }
+
+@derive(Copy)
+pub enum Command {
+    MoveTo { x: f32, y: f32 }
+    Attack { id: u64 }
+    Loot { id: u64 }
+    Leave
+    Stop
+    Cast { x: f32, y: f32 }
+    DrinkLife
+    DrinkMana
+    Equip { at: u64 }
+    Unequip { slot: u64 }
+    Discard { at: u64 }
+    Spend { stat: Stat }
+}
+
+/// Something that just happened, for sound and visual effects.
+@derive(Copy, Eq)
+pub enum CueKind {
+    Swing, Hit, Crit, Kill, WardenKill, Hurt, Cast, BoltHit, Shoot,
+    Gold, Pickup, DropGear, DropRare, Drink, LevelUp, Equip, Refuse, Step, Wake, Died, Won,
+}
+
+@derive(Copy)
+pub struct Cue { pub kind: CueKind, pub x: f32, pub y: f32, pub n: i64 = 0 }
+
+@derive(Copy, Eq)
+pub enum Phase { Playing, Dead, Won }
+
+pub struct Game {
+    pub level: rpg.map.Level
+    pub hero: Hero
+    pub mons: Vec<Monster> = []
+    pub drops: Vec<Drop> = []
+    pub bolts: Vec<Bolt> = []
+    pub cues: Vec<Cue> = []
+    pub phase: Phase = .Playing
+    pub time: f32 = 0.0
+    pub kills: i64 = 0
+    pub visible: Vec<bool>
+    rng: std.rand.Rng
+    next_id: u64 = 1
+    /// Walking distance to the hero, and to the hero's destination.
+    to_hero: Vec<i64> = []
+    to_goal: Vec<i64> = []
+    hero_cell: i64 = -1
+    goal_cell: i64 = -1
+}
+
+pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    (dx * dx + dy * dy).sqrt()
+}
+
+pub fn Game.new(seed: u64) -> Game {
+    let rng = std.rand.seeded(seed)
+    let level = rpg.map.generate(mut rng)
+    let first = level.rooms[0]
+    let hero = Hero { x: first.cx().to_f32() + 0.5, y: first.cy().to_f32() + 0.5 }
+    hero.worn.push(.Some(rpg.items.starter_sword()))
+    for _ in 1..rpg.items.SLOTS { hero.worn.push(.None) }
+    let s = hero.stats()
+    hero.life = s.life
+    hero.mana = s.mana
+    let g = Game { level: move level, hero: move hero, rng, visible: Vec.filled((rpg.map.W * rpg.map.H).to_u64(), false) }
+    g.populate()
+    g.sense()
+    g
+}
+
+priv fn Game.spawn(mut g: Game, kind: Kind, x: f32, y: f32, power: f32, warden: bool) {
+    let b = breed(kind)
+    let life = b.life * power * (if warden { 4.0 } else { 1.0 })
+    g.mons.push(Monster { id: g.next_id, kind, warden, x, y, life, max_life: life, power, face: g.rng.range_f32(0.0, 6.28) })
+    g.next_id += 1
+}
+
+/// Fill every room but the first. Rooms further from the start are harder.
+priv fn Game.populate(mut g: Game) {
+    let first = g.level.rooms[0]
+    let field: Vec<i64> = []
+    rpg.map.flood(g.level, first.cx(), first.cy(), mut field)
+    let far = std.num.max(field[rpg.map.idx(g.level.exit_x, g.level.exit_y)], 1).to_f32()
+    for i in 1..g.level.rooms.len() {
+        let q = g.level.rooms[i]
+        let depth = field[rpg.map.idx(q.cx(), q.cy())].to_f32() / far
+        let power = 0.6 + depth * 1.1
+        let last = q.cx() == g.level.exit_x && q.cy() == g.level.exit_y
+        if last { g.spawn(.Brute, q.cx().to_f32() + 0.5, q.cy().to_f32() - 0.5, power, true) }
+        let count = if last { 3 } else { rpg.map.roll(mut g.rng, 3, 5) + (depth * 2.5).to_i64() }
+        let pack = g.rng.below(4)
+        for _ in 0..count {
+            let r = g.rng.below(100)
+            let kind = if pack == 0 {
+                Kind.Ghoul
+            } else if depth > 0.45 && r < 14 {
+                Kind.Brute
+            } else if r < 40 {
+                Kind.Skeleton
+            } else if r < 62 && depth > 0.2 {
+                Kind.Archer
+            } else {
+                Kind.Ghoul
+            }
+            for _ in 0..12 {
+                let x = q.x.to_f32() + g.rng.range_f32(1.0, q.w.to_f32() - 1.0)
+                let y = q.y.to_f32() + g.rng.range_f32(1.0, q.h.to_f32() - 1.0)
+                if g.level.fits(x, y, 0.35) {
+                    g.spawn(kind, x, y, power, false)
+                    break
+                }
+            }
+        }
+    }
+}
+
+priv fn Game.cue(mut g: Game, kind: CueKind, x: f32, y: f32, n: i64) { g.cues.push(Cue { kind, x, y, n }) }
+
+pub fn Game.find(g: Game, id: u64) -> Option<u64> {
+    for i in 0..g.mons.len() {
+        if g.mons[i].id == id && g.mons[i].alive() { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Game.find_drop(g: Game, id: u64) -> Option<u64> {
+    for i in 0..g.drops.len() {
+        if g.drops[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Game.warden_alive(g: Game) -> bool {
+    for m in g.mons {
+        if m.warden && m.alive() { return true }
+    }
+    false
+}
+
+pub fn Game.command(mut g: Game, c: Command) {
+    if g.phase != .Playing { return }
+    let hx = g.hero.x
+    let hy = g.hero.y
+    match c {
+        .MoveTo { x, y } => {
+            let found = g.level.nearest_open(rpg.map.cell(x), rpg.map.cell(y))
+            if found is .Some(p) {
+                let exact = p.0 == rpg.map.cell(x) && p.1 == rpg.map.cell(y)
+                g.hero.to_x = if exact { x } else { p.0.to_f32() + 0.5 }
+                g.hero.to_y = if exact { y } else { p.1.to_f32() + 0.5 }
+                g.hero.goal = .Move
+            }
+        },
+        .Attack(id) => g.hero.goal = Goal.Attack(id),
+        .Loot(id) => g.hero.goal = Goal.Loot(id),
+        .Leave => g.hero.goal = .Leave,
+        .Stop => g.hero.goal = .None,
+        .Cast { x, y } => {
+            if g.hero.act != .Ready { return }
+            if g.hero.mana < BOLT_COST {
+                g.cue(.Refuse, hx, hy, 0)
+                return
+            }
+            g.hero.mana -= BOLT_COST
+            g.hero.goal = .None
+            g.hero.act = .Cast
+            g.hero.act_t = 0.0
+            g.hero.act_len = 0.36
+            g.hero.act_done = false
+            g.hero.aim_x = x
+            g.hero.aim_y = y
+            g.hero.face = std.f32.atan2(y - hy, x - hx)
+        },
+        .DrinkLife => {
+            if g.hero.life_potions > 0 && g.hero.life < g.hero.stats().life {
+                g.hero.life_potions -= 1
+                g.hero.heal += g.hero.stats().life * 0.5
+                g.cue(.Drink, hx, hy, 0)
+            } else {
+                g.cue(.Refuse, hx, hy, 0)
+            }
+        },
+        .DrinkMana => {
+            let full = g.hero.stats().mana
+            if g.hero.mana_potions > 0 && g.hero.mana < full {
+                g.hero.mana_potions -= 1
+                g.hero.mana = std.f32.min(full, g.hero.mana + full * 0.6)
+                g.cue(.Drink, hx, hy, 0)
+            } else {
+                g.cue(.Refuse, hx, hy, 0)
+            }
+        },
+        .Equip(at) => {
+            let .Some(it) = (try g.hero.bag.remove(at)).ok() else { return }
+            let slot = rpg.items.slot_index(it.slot)
+            let old = std.mem.replace(mut g.hero.worn[slot], .Some(move it))
+            // The old piece takes the place of the new one in the bag.
+            if move old is .Some(prev) { let _ = try g.hero.bag.insert(at, move prev) }
+            g.hero.settle()
+            g.cue(.Equip, hx, hy, 0)
+        },
+        .Unequip(slot) => {
+            if slot >= g.hero.worn.len() || g.hero.bag.len() >= BAG { return }
+            let old = std.mem.replace(mut g.hero.worn[slot], .None)
+            if move old is .Some(prev) {
+                g.hero.bag.push(move prev)
+                g.hero.settle()
+                g.cue(.Equip, hx, hy, 0)
+            }
+        },
+        .Discard(at) => {
+            let .Some(it) = (try g.hero.bag.remove(at)).ok() else { return }
+            g.drop(.Gear(move it), hx, hy)
+        },
+        .Spend(stat) => {
+            if g.hero.points <= 0 { return }
+            g.hero.points -= 1
+            match stat {
+                .Strength => g.hero.strength += 1,
+                .Dexterity => g.hero.dexterity += 1,
+                .Vitality => g.hero.vitality += 1,
+                .Energy => g.hero.energy += 1,
+            }
+            g.cue(.Equip, hx, hy, 0)
+        },
+    }
+}
+
+/// Keep life and mana inside their limits after gear changes.
+priv fn Hero.settle(mut h: Hero) {
+    let s = h.stats()
+    h.life = std.f32.min(h.life, s.life)
+    h.mana = std.f32.min(h.mana, s.mana)
+}
+
+/// Put loot on the floor near a point, never inside a wall.
+priv fn Game.drop(mut g: Game, move loot: Loot, x: f32, y: f32) {
+    let px = x
+    let py = y
+    for _ in 0..10 {
+        let a = g.rng.range_f32(0.0, 6.28)
+        let d = g.rng.range_f32(0.3, 0.9)
+        let nx = x + a.cos() * d
+        let ny = y + a.sin() * d
+        if g.level.clear_line(x, y, nx, ny, 0.15) {
+            px = nx
+            py = ny
+            break
+        }
+    }
+    let kind: CueKind = match loot {
+        .Gear(it) => if it.rarity == .Rare { .DropRare } else { .DropGear },
+        _ => .DropGear,
+    }
+    if loot is .Gear(_) { g.cue(kind, px, py, 0) }
+    g.drops.push(Drop { id: g.next_id, x: px, y: py, loot: move loot })
+    g.next_id += 1
+}
+
+/// Advance the game by `DT` seconds.
+pub fn Game.tick(mut g: Game) {
+    if g.phase != .Playing {
+        // Let bodies finish falling behind the end screen.
+        for i in 0..g.mons.len() { g.mons[i].t += DT }
+        g.hero.act_t += DT
+        return
+    }
+    g.time += DT
+    let c = rpg.map.cell(g.hero.y) * rpg.map.W + rpg.map.cell(g.hero.x)
+    if c != g.hero_cell {
+        g.hero_cell = c
+        rpg.map.flood(g.level, rpg.map.cell(g.hero.x), rpg.map.cell(g.hero.y), mut g.to_hero)
+        g.sense()
+    }
+    g.tick_hero()
+    g.tick_monsters()
+    g.tick_bolts()
+    g.tick_drops()
+}
+
+/// Work out which cells the hero can see. Seen cells stay on the map.
+priv fn Game.sense(mut g: Game) {
+    let cx = rpg.map.cell(g.hero.x)
+    let cy = rpg.map.cell(g.hero.y)
+    for i in 0..g.visible.len() { g.visible[i] = false }
+    for y in cy - 11..cy + 12 {
+        for x in cx - 11..cx + 12 {
+            if !rpg.map.inside(x, y) { continue }
+            let dx = x - cx
+            let dy = y - cy
+            if dx * dx + dy * dy > 121 { continue }
+            // Walk from the hero to the cell; the first solid cell is seen but blocks the rest.
+            let steps = std.num.max(dx.abs(), dy.abs()) * 2
+            let ok = true
+            for i in 1..steps {
+                let t = i.to_f32() / steps.to_f32()
+                let px = rpg.map.cell(cx.to_f32() + 0.5 + dx.to_f32() * t)
+                let py = rpg.map.cell(cy.to_f32() + 0.5 + dy.to_f32() * t)
+                if (px != x || py != y) && !g.level.is_open(px, py) {
+                    ok = false
+                    break
+                }
+            }
+            if ok {
+                g.visible[rpg.map.idx(x, y)] = true
+                g.level.seen[rpg.map.idx(x, y)] = true
+            }
+        }
+    }
+    g.fill_gaps(cx, cy)
+}
+
+/// A pillar hides a sliver of floor. Show it when the floor on two sides is in view.
+priv fn Game.fill_gaps(mut g: Game, cx: i64, cy: i64) {
+    let add: Vec<u64> = []
+    for y in cy - 11..cy + 12 {
+        for x in cx - 11..cx + 12 {
+            if !g.level.is_open(x, y) || g.visible[rpg.map.idx(x, y)] { continue }
+            let sides: u64 = 0
+            for p in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                if g.level.is_open(p.0, p.1) && g.visible[rpg.map.idx(p.0, p.1)] { sides += 1 }
+            }
+            if sides >= 2 { add.push(rpg.map.idx(x, y)) }
+        }
+    }
+    for i in add {
+        g.visible[i] = true
+        g.level.seen[i] = true
+    }
+}
+
+pub fn Game.can_see(g: Game, x: f32, y: f32) -> bool {
+    let cx = rpg.map.cell(x)
+    let cy = rpg.map.cell(y)
+    rpg.map.inside(cx, cy) && g.visible[rpg.map.idx(cx, cy)]
+}
+
+/// Move the hero, sliding along walls. Returns how far it really went.
+priv fn Game.slide_hero(mut g: Game, dx: f32, dy: f32) -> f32 {
+    let x = g.hero.x
+    let y = g.hero.y
+    if g.level.fits(x + dx, y, HERO_R) { g.hero.x = x + dx }
+    if g.level.fits(g.hero.x, y + dy, HERO_R) { g.hero.y = y + dy }
+    dist(x, y, g.hero.x, g.hero.y)
+}
+
+priv fn Game.walk_hero(mut g: Game, want_x: f32, want_y: f32) {
+    let spot = g.level.tuck(want_x, want_y, HERO_R)
+    let tx = spot.0
+    let ty = spot.1
+    let speed: f32 = 4.1
+    let x = g.hero.x
+    let y = g.hero.y
+    let ax = tx
+    let ay = ty
+    let same_cell = rpg.map.cell(x) == rpg.map.cell(tx) && rpg.map.cell(y) == rpg.map.cell(ty)
+    if !same_cell && !g.level.clear_line(x, y, tx, ty, HERO_R + rpg.map.MARGIN) {
+        let c = rpg.map.cell(ty) * rpg.map.W + rpg.map.cell(tx)
+        if c != g.goal_cell {
+            g.goal_cell = c
+            rpg.map.flood(g.level, rpg.map.cell(tx), rpg.map.cell(ty), mut g.to_goal)
+        }
+        let p = g.level.steer(g.to_goal, x, y, HERO_R)
+        ax = p.0
+        ay = p.1
+    }
+    let d = dist(x, y, ax, ay)
+    if d < 0.02 {
+        g.hero.goal = .None
+        return
+    }
+    let step = std.f32.min(speed * DT, d)
+    g.hero.face = std.f32.atan2(ay - y, ax - x)
+    let went = g.slide_hero((ax - x) / d * step, (ay - y) / d * step)
+    let before = (g.hero.walk * 2.0).floor()
+    g.hero.walk += went * 0.75
+    g.hero.moving = true
+    if (g.hero.walk * 2.0).floor() != before { g.cue(.Step, x, y, 0) }
+    if went < step * 0.05 { g.hero.goal = .None }
+}
+
+priv fn Game.tick_hero(mut g: Game) {
+    let s = g.hero.stats()
+    g.hero.moving = false
+    g.hero.flash = std.f32.max(0.0, g.hero.flash - DT)
+    g.hero.mana = std.f32.min(s.mana, g.hero.mana + (0.8 + s.energy.to_f32() * 0.04) * DT)
+    if g.hero.heal > 0.0 {
+        let sip = std.f32.min(g.hero.heal, s.life * 0.6 * DT)
+        g.hero.heal -= sip
+        g.hero.life = std.f32.min(s.life, g.hero.life + sip)
+    }
+    if g.hero.act != .Ready {
+        g.hero.act_t += DT
+        if !g.hero.act_done && g.hero.act_t >= g.hero.act_len * 0.5 {
+            g.hero.act_done = true
+            if g.hero.act == .Swing { g.land_swing(s) } else { g.launch_bolt(s) }
+        }
+        if g.hero.act_t < g.hero.act_len { return }
+        g.hero.act = .Ready
+    }
+    match g.hero.goal {
+        .None => {},
+        .Move => {
+            let tx = g.hero.to_x
+            let ty = g.hero.to_y
+            if dist(g.hero.x, g.hero.y, tx, ty) < 0.08 { g.hero.goal = .None } else { g.walk_hero(tx, ty) }
+        },
+        .Attack(id) => {
+            let .Some(i) = g.find(id) else {
+                g.hero.goal = .None
+                return
+            }
+            let m = g.mons[i]
+            let reach = REACH + (m.size() - 1.0) * 0.3
+            let near = dist(g.hero.x, g.hero.y, m.x, m.y) <= reach
+            if near && g.level.clear_line(g.hero.x, g.hero.y, m.x, m.y, 0.05) {
+                g.hero.face = std.f32.atan2(m.y - g.hero.y, m.x - g.hero.x)
+                g.hero.act = .Swing
+                g.hero.act_t = 0.0
+                g.hero.act_len = s.swing
+                g.hero.act_done = false
+                g.hero.act_id = id
+                // One click is one swing; holding the button repeats it.
+                g.hero.goal = .None
+                g.cue(.Swing, g.hero.x, g.hero.y, 0)
+            } else {
+                g.walk_hero(m.x, m.y)
+            }
+        },
+        .Loot(id) => {
+            let .Some(i) = g.find_drop(id) else {
+                g.hero.goal = .None
+                return
+            }
+            let x = g.drops[i].x
+            let y = g.drops[i].y
+            if dist(g.hero.x, g.hero.y, x, y) < 0.55 {
+                g.hero.goal = .None
+                g.take_drop(i)
+            } else {
+                g.walk_hero(x, y)
+            }
+        },
+        .Leave => {
+            let x = g.level.exit_x.to_f32() + 0.5
+            let y = g.level.exit_y.to_f32() + 0.5
+            if dist(g.hero.x, g.hero.y, x, y) > 0.6 {
+                g.walk_hero(x, y)
+            } else if g.warden_alive() {
+                g.hero.goal = .None
+                g.cue(.Refuse, x, y, 1)
+            } else {
+                g.phase = .Won
+                g.cue(.Won, x, y, 0)
+            }
+        },
+    }
+}
+
+priv fn Game.land_swing(mut g: Game, s: Stats) {
+    let .Some(i) = g.find(g.hero.act_id) else { return }
+    let m = g.mons[i]
+    if dist(g.hero.x, g.hero.y, m.x, m.y) > REACH + 0.5 + (m.size() - 1.0) * 0.3 { return }
+    let dmg = rpg.map.roll(mut g.rng, s.dmg_min, s.dmg_max)
+    let crit = g.rng.below(100).to_i64() < s.crit
+    if crit { dmg *= 2 }
+    if s.leech > 0 { g.hero.life = std.f32.min(s.life, g.hero.life + s.leech.to_f32()) }
+    g.wound(i, dmg, crit, g.hero.x, g.hero.y)
+}
+
+priv fn Game.launch_bolt(mut g: Game, s: Stats) {
+    let dx = g.hero.face.cos()
+    let dy = g.hero.face.sin()
+    let dmg = rpg.map.roll(mut g.rng, s.spell_min, s.spell_max)
+    g.bolts.push(Bolt { x: g.hero.x + dx * 0.3, y: g.hero.y + dy * 0.3, vx: dx * 9.5, vy: dy * 9.5, dmg, ttl: 1.3, from_hero: true })
+    g.cue(.Cast, g.hero.x, g.hero.y, 0)
+}
+
+/// Hurt a monster. `from_x, from_y` is where the blow came from.
+priv fn Game.wound(mut g: Game, i: u64, dmg: i64, crit: bool, from_x: f32, from_y: f32) {
+    let m = g.mons[i]
+    let d = std.f32.max(dist(from_x, from_y, m.x, m.y), 0.01)
+    let shove: f32 = if m.warden { 0.4 } else { 2.4 / m.size() }
+    m.life -= dmg.to_f32()
+    m.flash = 0.12
+    m.push_x = (m.x - from_x) / d * shove
+    m.push_y = (m.y - from_y) / d * shove
+    if m.mood == .Idle {
+        m.mood = .Chase
+        m.t = 0.0
+    }
+    // A critical hit breaks an attack that is being wound up.
+    if crit && m.mood == .Windup && !m.warden {
+        m.mood = .Recover
+        m.t = 0.0
+    }
+    g.cue(if crit { .Crit } else { .Hit }, m.x, m.y, dmg)
+    if m.life > 0.0 {
+        g.mons[i] = m
+        return
+    }
+    m.life = 0.0
+    m.mood = .Dead
+    m.t = 0.0
+    g.mons[i] = m
+    g.kills += 1
+    g.cue(if m.warden { .WardenKill } else { .Kill }, m.x, m.y, 0)
+    g.reward(m)
+}
+
+priv fn Game.reward(mut g: Game, m: Monster) {
+    let xp = (breed(m.kind).xp.to_f32() * m.power * (if m.warden { 4.0 } else { 1.0 })).to_i64()
+    g.hero.xp += xp
+    while g.hero.xp >= xp_needed(g.hero.level) {
+        g.hero.xp -= xp_needed(g.hero.level)
+        g.hero.level += 1
+        g.hero.points += 5
+        let s = g.hero.stats()
+        g.hero.life = s.life
+        g.hero.mana = s.mana
+        g.cue(.LevelUp, g.hero.x, g.hero.y, g.hero.level)
+    }
+    // Item power runs from 1 beside the start to 5 beside the exit.
+    let power = std.num.clamp(((m.power - 0.6) * 3.7).to_i64() + 1, 1, 5)
+    if m.warden {
+        let rare = rpg.items.forge(mut g.rng, 5, .Rare)
+        g.drop(.Gear(move rare), m.x, m.y)
+        let second = rpg.items.forge(mut g.rng, 5, .Magic)
+        g.drop(.Gear(move second), m.x, m.y)
+        g.drop(.Gold(rpg.map.roll(mut g.rng, 80, 160)), m.x, m.y)
+        return
+    }
+    let r = g.rng.below(100)
+    if r < 24 || (m.kind == .Brute && r < 55) {
+        let rarity = rpg.items.random_rarity(mut g.rng)
+        let it = rpg.items.forge(mut g.rng, power, rarity)
+        g.drop(.Gear(move it), m.x, m.y)
+    } else if r < 36 {
+        g.drop(.LifePotion, m.x, m.y)
+    } else if r < 45 {
+        g.drop(.ManaPotion, m.x, m.y)
+    } else if r < 80 {
+        g.drop(.Gold(rpg.map.roll(mut g.rng, 2, 6 + power * 5)), m.x, m.y)
+    }
+}
+
+priv fn Game.take_drop(mut g: Game, i: u64) {
+    let x = g.hero.x
+    let y = g.hero.y
+    if g.drops[i].loot is .Gear(_) && g.hero.bag.len() >= BAG {
+        g.cue(.Refuse, x, y, 2)
+        return
+    }
+    let .Some(d) = (try g.drops.remove(i)).ok() else { return }
+    let Drop { loot, .. } = move d
+    match move loot {
+        .Gold(amount) => {
+            g.hero.gold += amount
+            g.cue(.Gold, x, y, amount)
+        },
+        .LifePotion => {
+            g.hero.life_potions += 1
+            g.cue(.Pickup, x, y, 0)
+        },
+        .ManaPotion => {
+            g.hero.mana_potions += 1
+            g.cue(.Pickup, x, y, 0)
+        },
+        .Gear(item) => {
+            g.hero.bag.push(move item)
+            g.cue(.Pickup, x, y, 0)
+        },
+    }
+}
+
+/// Gold and potions jump into the hero's pockets; gear waits for a click.
+priv fn Game.tick_drops(mut g: Game) {
+    let i: u64 = 0
+    while i < g.drops.len() {
+        g.drops[i].t += DT
+        let gear = g.drops[i].loot is .Gear(_)
+        let near = dist(g.hero.x, g.hero.y, g.drops[i].x, g.drops[i].y) < 0.8
+        if !gear && near && g.drops[i].t > 0.35 { g.take_drop(i) } else { i += 1 }
+    }
+}
+
+/// Take damage from a monster, less what armor stops.
+priv fn Game.hurt(mut g: Game, raw: f32) {
+    let s = g.hero.stats()
+    let dmg = std.f32.max(1.0, raw * 45.0 / (45.0 + s.armor.to_f32()))
+    g.hero.life -= dmg
+    g.hero.flash = 0.15
+    g.cue(.Hurt, g.hero.x, g.hero.y, (dmg + 0.5).to_i64())
+    if g.hero.life <= 0.0 {
+        g.hero.life = 0.0
+        g.hero.act_t = 0.0
+        g.phase = .Dead
+        g.cue(.Died, g.hero.x, g.hero.y, 0)
+    }
+}
+
+priv fn Game.tick_monsters(mut g: Game) {
+    for i in 0..g.mons.len() {
+        if g.phase != .Playing { return }
+        let m = g.mons[i]
+        m.t += DT
+        m.flash = std.f32.max(0.0, m.flash - DT)
+        if m.mood == .Dead {
+            g.mons[i] = m
+            continue
+        }
+        let b = breed(m.kind)
+        let d = dist(m.x, m.y, g.hero.x, g.hero.y)
+        let range = if m.warden { b.range + 0.3 } else { b.range }
+        let rad = 0.22 * m.size()
+        if m.push_x.abs() + m.push_y.abs() > 0.05 {
+            if g.level.fits(m.x + m.push_x * DT, m.y, rad) { m.x += m.push_x * DT }
+            if g.level.fits(m.x, m.y + m.push_y * DT, rad) { m.y += m.push_y * DT }
+            m.push_x *= 0.86
+            m.push_y *= 0.86
+        }
+        match m.mood {
+            .Idle => {
+                if d < 7.5 && g.can_see(m.x, m.y) {
+                    m.mood = .Chase
+                    m.t = 0.0
+                    if m.warden { g.cue(.Wake, m.x, m.y, 1) } else { g.cue(.Wake, m.x, m.y, 0) }
+                }
+            },
+            .Chase => {
+                let sight = d < range && g.level.clear_line(m.x, m.y, g.hero.x, g.hero.y, 0.08)
+                if sight {
+                    m.mood = .Windup
+                    m.t = 0.0
+                    m.face = std.f32.atan2(g.hero.y - m.y, g.hero.x - m.x)
+                } else {
+                    g.approach(mut m, i, b.speed, rad)
+                }
+            },
+            .Windup => {
+                if m.t >= b.windup {
+                    m.mood = .Recover
+                    m.t = 0.0
+                    let dmg = rpg.map.roll(mut g.rng, b.dmg_min, b.dmg_max).to_f32() * m.power * (if m.warden { 1.35 } else { 1.0 })
+                    if m.kind == .Archer {
+                        // Aim where the hero is now, so moving dodges the arrow.
+                        m.face = std.f32.atan2(g.hero.y - m.y, g.hero.x - m.x)
+                        let dx = m.face.cos()
+                        let dy = m.face.sin()
+                        g.bolts.push(Bolt { x: m.x, y: m.y, vx: dx * 6.5, vy: dy * 6.5, dmg: dmg.to_i64(), ttl: 1.8, from_hero: false })
+                        g.cue(.Shoot, m.x, m.y, 0)
+                    } else if d < range + 0.35 {
+                        g.hurt(dmg)
+                    } else {
+                        g.cue(.Swing, m.x, m.y, 1)
+                    }
+                }
+            },
+            .Recover => {
+                if m.t >= b.recover {
+                    m.mood = .Chase
+                    m.t = 0.0
+                }
+            },
+            .Dead => {},
+        }
+        g.mons[i] = m
+    }
+}
+
+/// Step towards the hero and away from crowding neighbours.
+priv fn Game.approach(g: Game, mut m: Monster, me: u64, speed: f32, rad: f32) {
+    let tx = g.hero.x
+    let ty = g.hero.y
+    if !g.level.clear_line(m.x, m.y, tx, ty, rad + rpg.map.MARGIN) {
+        let p = g.level.steer(g.to_hero, m.x, m.y, rad)
+        tx = p.0
+        ty = p.1
+    }
+    let d = std.f32.max(dist(m.x, m.y, tx, ty), 0.01)
+    let vx = (tx - m.x) / d
+    let vy = (ty - m.y) / d
+    for j in 0..g.mons.len() {
+        let o = g.mons[j]
+        if j == me || !o.alive() { continue }
+        let gap = dist(m.x, m.y, o.x, o.y)
+        let want = 0.32 * (m.size() + o.size())
+        if gap < want && gap > 0.001 {
+            vx += (m.x - o.x) / gap * (want - gap) * 4.0
+            vy += (m.y - o.y) / gap * (want - gap) * 4.0
+        }
+    }
+    let len = std.f32.max((vx * vx + vy * vy).sqrt(), 0.01)
+    let step = speed * DT
+    let nx = m.x + vx / len * step
+    let ny = m.y + vy / len * step
+    if g.level.fits(nx, m.y, rad) { m.x = nx }
+    if g.level.fits(m.x, ny, rad) { m.y = ny }
+    m.face = std.f32.atan2(ty - m.y, tx - m.x)
+    m.walk += step * 0.75
+}
+
+priv fn Game.tick_bolts(mut g: Game) {
+    let i: u64 = 0
+    while i < g.bolts.len() {
+        let b = g.bolts[i]
+        b.x += b.vx * DT
+        b.y += b.vy * DT
+        b.ttl -= DT
+        let gone = b.ttl <= 0.0
+        if !g.level.fits(b.x, b.y, 0.05) {
+            gone = true
+            g.cue(.BoltHit, b.x - b.vx * DT, b.y - b.vy * DT, if b.from_hero { 1 } else { 0 })
+        } else if b.from_hero {
+            for k in 0..g.mons.len() {
+                let m = g.mons[k]
+                if !m.alive() || dist(b.x, b.y, m.x, m.y) > 0.38 * m.size() { continue }
+                gone = true
+                g.cue(.BoltHit, b.x, b.y, 1)
+                g.wound(k, b.dmg, false, b.x - b.vx * DT, b.y - b.vy * DT)
+                break
+            }
+        } else if dist(b.x, b.y, g.hero.x, g.hero.y) < 0.32 {
+            gone = true
+            g.hurt(b.dmg.to_f32())
+            if g.phase != .Playing { return }
+        }
+        if gone {
+            let _ = try g.bolts.remove(i)
+        } else {
+            g.bolts[i] = b
+            i += 1
+        }
+    }
+}

@@ -1,0 +1,31 @@
+/// `--simulate N`: let the bot play N floors without a window and print how each one went.
+namespace rpg.balance
+
+pub fn play_out(seed: u64) -> rpg.sim.Game {
+    let g = rpg.sim.Game.new(seed)
+    for i in 0..54_000u64 {
+        if g.phase != .Playing { break }
+        if i % 6 == 0 { rpg.bot.play(mut g) }
+        g.tick()
+        g.cues.clear()
+    }
+    g
+}
+
+pub fn report(floors: u64) -> str {
+    let out = "seed result  time level kills left life     damage armor potions gold\n"
+    let won: u64 = 0
+    for seed in 0..floors {
+        let g = play_out(seed)
+        let left: u64 = 0
+        for m in g.mons {
+            if m.alive() { left += 1 }
+        }
+        let s = g.hero.stats()
+        let end = match g.phase { .Won => "won ", .Dead => "died", .Playing => "stuck" }
+        if g.phase == .Won { won += 1 }
+        out.push("$seed    $end    ${g.time.to_i64()}s  ${g.hero.level}     ${g.kills}    $left   ${g.hero.life.to_i64()}/${s.life.to_i64()}  ${s.dmg_min}-${s.dmg_max}  ${s.armor}    ${g.hero.life_potions}+${g.hero.mana_potions}     ${g.hero.gold}\n")
+    }
+    out.push("won $won of $floors\n")
+    out
+}

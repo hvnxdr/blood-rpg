@@ -1,0 +1,129 @@
+namespace rpg.sim_tests
+
+test "every room and the exit can be reached" {
+    for seed in 0..60 {
+        let r = std.rand.seeded(seed)
+        let l = rpg.map.generate(mut r)
+        assert l.rooms.len() >= 6
+        let first = l.rooms[0]
+        let d: Vec<i64> = []
+        rpg.map.flood(l, first.cx(), first.cy(), mut d)
+        for q in l.rooms { assert d[rpg.map.idx(q.cx(), q.cy())] < rpg.map.FAR }
+        assert d[rpg.map.idx(l.exit_x, l.exit_y)] > 20
+    }
+}
+
+test "the border of the map is always solid" {
+    let r = std.rand.seeded(7)
+    let l = rpg.map.generate(mut r)
+    for i in 0..rpg.map.W {
+        assert !l.is_open(i, 0) && !l.is_open(i, rpg.map.H - 1)
+        assert !l.is_open(0, i) && !l.is_open(rpg.map.W - 1, i)
+    }
+}
+
+/// Play a floor with the bot. Returns the finished game.
+fn play_out(seed: u64) -> rpg.sim.Game {
+    let g = rpg.sim.Game.new(seed)
+    for i in 0..54_000u64 {
+        if g.phase != .Playing { break }
+        if i % 6 == 0 { rpg.bot.play(mut g) }
+        g.tick()
+        g.cues.clear()
+        assert g.level.is_open(rpg.map.cell(g.hero.x), rpg.map.cell(g.hero.y))
+    }
+    g
+}
+
+test "the same seed plays the same game" {
+    let a = play_out(3)
+    let b = play_out(3)
+    assert a.time == b.time && a.kills == b.kills && a.hero.gold == b.hero.gold
+}
+
+test "the bot can finish floors" {
+    let won: u64 = 0
+    let stuck: u64 = 0
+    for seed in 0..12 {
+        let g = play_out(seed)
+        if g.phase == .Won { won += 1 }
+        if g.phase == .Playing { stuck += 1 }
+    }
+    assert stuck == 0
+    assert won >= 6
+}
+
+test "equipping swaps with the worn piece and never loses an item" {
+    let g = rpg.sim.Game.new(1)
+    g.hero.bag.push(rpg.items.Item { name: "Test Axe", slot: .Weapon, rarity: .Normal, mods: rpg.items.Mods { dmg_min: 50, dmg_max: 60 }, base: 1 })
+    let before = g.hero.stats().dmg_max
+    g.command(.Equip(0))
+    assert g.hero.stats().dmg_max > before
+    assert g.hero.bag.len() == 1 && g.hero.bag[0].name == "Rusty Sword"
+    g.command(.Unequip(0))
+    assert g.hero.bag.len() == 2
+    g.command(.Discard(0))
+    assert g.hero.bag.len() == 1 && g.drops.len() == 1
+    g.command(.Equip(99))
+    assert g.hero.bag.len() == 1
+}
+
+test "the exit stays shut while the warden lives" {
+    let g = rpg.sim.Game.new(2)
+    g.hero.x = g.level.exit_x.to_f32() + 0.5
+    g.hero.y = g.level.exit_y.to_f32() + 0.5
+    g.command(.Leave)
+    g.tick()
+    assert g.phase == .Playing
+    for m in mut g.mons { m.mood = .Dead }
+    g.command(.Leave)
+    g.tick()
+    assert g.phase == .Won
+}
+
+test "a bolt costs mana and is refused without it" {
+    let g = rpg.sim.Game.new(4)
+    let full = g.hero.mana
+    g.command(.Cast { x: g.hero.x + 1.0, y: g.hero.y })
+    assert g.hero.mana == full - rpg.sim.BOLT_COST
+    for _ in 0..40 { g.tick() }
+    g.hero.mana = 0.0
+    g.command(.Cast { x: g.hero.x + 1.0, y: g.hero.y })
+    assert g.hero.act == .Ready
+}
+
+test "rare items carry at least three affixes" {
+    let r = std.rand.seeded(9)
+    for _ in 0..200 {
+        let it = rpg.items.forge(mut r, 3, .Rare)
+        assert it.rarity == .Rare
+        assert rpg.items.describe(it.mods).len() >= 3
+    }
+}
+
+test "loot against a wall can always be picked up" {
+    let tried: u64 = 0
+    for seed in 70..76u64 {
+        let g = rpg.sim.Game.new(seed)
+        g.mons.clear()
+        let r = std.rand.seeded(seed)
+        for id in 5000..5100u64 {
+            let q = g.level.rooms[r.below(g.level.rooms.len())]
+            let x = q.x.to_f32() + r.range_f32(0.0, q.w.to_f32())
+            let y = q.y.to_f32() + r.range_f32(0.0, q.h.to_f32())
+            // Loot lands anywhere with this much clearance.
+            if !g.level.fits(x, y, 0.15) { continue }
+            tried += 1
+            g.drops.clear()
+            g.hero.bag.clear()
+            g.drops.push(rpg.sim.Drop { id, x, y, loot: rpg.sim.Loot.Gear(rpg.items.starter_sword()) })
+            g.command(.Loot(id))
+            for _ in 0..3000u64 {
+                if g.drops.is_empty() { break }
+                g.tick()
+            }
+            assert g.drops.is_empty()
+        }
+    }
+    assert tried > 400
+}

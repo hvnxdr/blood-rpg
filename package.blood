@@ -1,0 +1,9 @@
+Package {
+    name: "rpg"
+    entry: "rpg.main"
+    ffi: Ffi {
+        symbols: ["SDL_*"]
+        linux: Link { libs: ["SDL3"] }
+        macos: Link { libs: ["SDL3"] }
+    }
+}

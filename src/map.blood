@@ -1,0 +1,277 @@
+namespace rpg.map
+
+pub const W: i64 = 60
+pub const H: i64 = 60
+pub const FAR: i64 = 1_000_000
+
+@derive(Copy)
+pub struct Room { pub x: i64, pub y: i64, pub w: i64, pub h: i64 }
+
+pub fn Room.cx(r: Room) -> i64 { r.x + r.w / 2 }
+
+pub fn Room.cy(r: Room) -> i64 { r.y + r.h / 2 }
+
+/// A wall-mounted light. It sits on the solid cell `x, y` and faces the open cell beside it.
+@derive(Copy)
+pub struct Torch { pub x: i64, pub y: i64, pub on_left: bool }
+
+pub struct Level {
+    pub open: Vec<bool>
+    pub seen: Vec<bool>
+    pub rooms: Vec<Room>
+    pub torches: Vec<Torch>
+    pub exit_x: i64
+    pub exit_y: i64
+}
+
+pub fn idx(x: i64, y: i64) -> u64 { (y * W + x).to_u64() }
+
+pub fn inside(x: i64, y: i64) -> bool { x >= 0 && y >= 0 && x < W && y < H }
+
+pub fn Level.is_open(l: Level, x: i64, y: i64) -> bool { inside(x, y) && l.open[idx(x, y)] }
+
+/// True for a solid cell with no floor behind it. The camera draws these at full height
+/// and cuts the others down, so they hide nothing.
+pub fn Level.is_tall(l: Level, x: i64, y: i64) -> bool {
+    !l.is_open(x, y) && !l.is_open(x - 1, y) && !l.is_open(x, y - 1) && !l.is_open(x - 1, y - 1)
+}
+
+/// The cell that holds a world coordinate. Cell `n` covers `n .. n + 1`.
+pub fn cell(v: f32) -> i64 { v.floor().to_i64() }
+
+/// A whole number from `lo` to `hi`, both included.
+pub fn roll(mut r: std.rand.Rng, lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo }
+    lo + r.below((hi - lo + 1).to_u64()).to_i64()
+}
+
+priv fn carve(mut l: Level, x0: i64, y0: i64, w: i64, h: i64) {
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            if x > 1 && y > 1 && x < W - 2 && y < H - 2 { l.open[idx(x, y)] = true }
+        }
+    }
+}
+
+priv fn overlaps(a: Room, b: Room) -> bool {
+    let gap: i64 = 3
+    a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap
+}
+
+/// Two-wide L-shaped corridor between room centres.
+priv fn connect(mut l: Level, a: Room, b: Room, flip: bool) {
+    let ax = a.cx()
+    let ay = a.cy()
+    let bx = b.cx()
+    let by = b.cy()
+    let x0 = std.num.min(ax, bx)
+    let y0 = std.num.min(ay, by)
+    let dx = (ax - bx).abs()
+    let dy = (ay - by).abs()
+    if flip {
+        carve(mut l, x0, ay, dx + 2, 2)
+        carve(mut l, bx, y0, 2, dy + 2)
+    } else {
+        carve(mut l, ax, y0, 2, dy + 2)
+        carve(mut l, x0, by, dx + 2, 2)
+    }
+}
+
+pub fn generate(mut r: std.rand.Rng) -> Level {
+    let n = (W * H).to_u64()
+    let l = Level {
+        open: Vec.filled(n, false),
+        seen: Vec.filled(n, false),
+        rooms: [],
+        torches: [],
+        exit_x: 0,
+        exit_y: 0,
+    }
+    for _ in 0..400 {
+        if l.rooms.len() >= 11 { break }
+        let w = roll(mut r, 7, 12)
+        let h = roll(mut r, 7, 12)
+        let room = Room { x: roll(mut r, 3, W - w - 4), y: roll(mut r, 3, H - h - 4), w, h }
+        let clash = false
+        for other in l.rooms {
+            if overlaps(room, other) { clash = true }
+        }
+        if !clash { l.rooms.push(room) }
+    }
+    for i in 0..l.rooms.len() {
+        let room = l.rooms[i]
+        carve(mut l, room.x, room.y, room.w, room.h)
+        if i == 0 { continue }
+        // Join each room to the nearest one already joined, so every room is reachable.
+        let best: u64 = 0
+        let best_d = FAR
+        for j in 0..i {
+            let o = l.rooms[j]
+            let d = (o.cx() - room.cx()).abs() + (o.cy() - room.cy()).abs()
+            if d < best_d {
+                best_d = d
+                best = j
+            }
+        }
+        let near = l.rooms[best]
+        connect(mut l, room, near, r.below(2) == 0)
+    }
+    // One extra link makes a loop, so there is more than one way round.
+    if l.rooms.len() > 4 {
+        let a = l.rooms[1]
+        let b = l.rooms[l.rooms.len() - 1]
+        connect(mut l, a, b, true)
+    }
+    for i in 1..l.rooms.len() {
+        let q = l.rooms[i]
+        if q.w >= 9 && q.h >= 9 {
+            l.open[idx(q.x + 2, q.y + 2)] = false
+            l.open[idx(q.x + q.w - 3, q.y + 2)] = false
+            l.open[idx(q.x + 2, q.y + q.h - 3)] = false
+            l.open[idx(q.x + q.w - 3, q.y + q.h - 3)] = false
+        }
+    }
+    // The exit goes in the room that is the longest walk from the start.
+    let first = l.rooms[0]
+    let dist: Vec<i64> = []
+    flood(l, first.cx(), first.cy(), mut dist)
+    let far: i64 = -1
+    for q in l.rooms {
+        let d = dist[idx(q.cx(), q.cy())]
+        if d < FAR && d > far {
+            far = d
+            l.exit_x = q.cx()
+            l.exit_y = q.cy()
+        }
+    }
+    place_torches(mut l, mut r)
+    l
+}
+
+/// Torches hang on the two back walls of a room, the ones the camera can see.
+priv fn place_torches(mut l: Level, mut r: std.rand.Rng) {
+    let found: Vec<Torch> = []
+    for q in l.rooms {
+        let x = q.x + 1 + roll(mut r, 0, 2)
+        while x < q.x + q.w {
+            if l.is_tall(x, q.y - 1) && l.is_open(x, q.y) { found.push(Torch { x, y: q.y - 1, on_left: true }) }
+            x += 5
+        }
+        let y = q.y + 2 + roll(mut r, 0, 2)
+        while y < q.y + q.h {
+            if l.is_tall(q.x - 1, y) && l.is_open(q.x, y) { found.push(Torch { x: q.x - 1, y, on_left: false }) }
+            y += 5
+        }
+    }
+    l.torches = move found
+}
+
+/// Fill `out` with the walking distance of every cell from `sx, sy`.
+pub fn flood(l: Level, sx: i64, sy: i64, mut out: Vec<i64>) {
+    out.clear()
+    for _ in 0..W * H { out.push(FAR) }
+    if !l.is_open(sx, sy) { return }
+    let queue: Vec<i64> = Vec.with_capacity(1024)
+    out[idx(sx, sy)] = 0
+    queue.push(sy * W + sx)
+    let head: u64 = 0
+    while head < queue.len() {
+        let c = queue[head]
+        head += 1
+        let x = c % W
+        let y = c / W
+        let d = out[c.to_u64()] + 1
+        for k in 0..4 {
+            let nx = x + DX[k]
+            let ny = y + DY[k]
+            if l.is_open(nx, ny) && out[idx(nx, ny)] > d {
+                out[idx(nx, ny)] = d
+                queue.push(ny * W + nx)
+            }
+        }
+    }
+}
+
+const DX: [i64; 8] = [1, -1, 0, 0, 1, 1, -1, -1]
+const DY: [i64; 8] = [0, 0, 1, -1, 1, -1, 1, -1]
+
+/// True when a circle of radius `rad` at `x, y` touches no wall.
+pub fn Level.fits(l: Level, x: f32, y: f32, rad: f32) -> bool {
+    l.is_open(cell(x - rad), cell(y - rad)) && l.is_open(cell(x + rad), cell(y - rad)) &&
+        l.is_open(cell(x - rad), cell(y + rad)) && l.is_open(cell(x + rad), cell(y + rad))
+}
+
+/// The spot nearest to `x, y`, in the same open cell, where a circle of radius `rad` fits.
+/// Something lying against a wall can only be reached from there.
+pub fn Level.tuck(l: Level, x: f32, y: f32, rad: f32) -> (f32, f32) {
+    if l.fits(x, y, rad) { return (x, y) }
+    let cx = cell(x).to_f32()
+    let cy = cell(y).to_f32()
+    let edge = rad + 0.005
+    (std.f32.min(std.f32.max(x, cx + edge), cx + 1.0 - edge), std.f32.min(std.f32.max(y, cy + edge), cy + 1.0 - edge))
+}
+
+/// True when a circle of radius `rad` can slide straight from one point to the other.
+pub fn Level.clear_line(l: Level, x0: f32, y0: f32, x1: f32, y1: f32, rad: f32) -> bool {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let steps = ((dx * dx + dy * dy).sqrt() * 12.0).to_i64() + 1
+    for i in 0..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        if !l.fits(x0 + dx * t, y0 + dy * t, rad) { return false }
+    }
+    true
+}
+
+/// Extra room to leave when planning a walk. Lines are checked at points, not along their
+/// whole length, so without it a body could be sent into a corner and wedge there.
+pub const MARGIN: f32 = 0.04
+
+/// The point to walk towards from `x, y` to go down the distance field.
+/// Looks several cells ahead and cuts corners where the way is clear.
+pub fn Level.steer(l: Level, field: Vec<i64>, x: f32, y: f32, rad: f32) -> (f32, f32) {
+    let cx = cell(x)
+    let cy = cell(y)
+    let aim_x = cx.to_f32() + 0.5
+    let aim_y = cy.to_f32() + 0.5
+    for step in 0..7 {
+        let best = if l.is_open(cx, cy) { field[idx(cx, cy)] } else { FAR }
+        let bx = cx
+        let by = cy
+        for k in 0..8 {
+            let nx = cx + DX[k]
+            let ny = cy + DY[k]
+            if !l.is_open(nx, ny) || !l.is_open(nx, cy) || !l.is_open(cx, ny) { continue }
+            if field[idx(nx, ny)] < best {
+                best = field[idx(nx, ny)]
+                bx = nx
+                by = ny
+            }
+        }
+        if bx == cx && by == cy { break }
+        cx = bx
+        cy = by
+        let px = cx.to_f32() + 0.5
+        let py = cy.to_f32() + 0.5
+        if step > 0 && !l.clear_line(x, y, px, py, rad + MARGIN) { break }
+        aim_x = px
+        aim_y = py
+    }
+    (aim_x, aim_y)
+}
+
+/// The open cell nearest to `x, y`, if there is one within three cells.
+pub fn Level.nearest_open(l: Level, x: i64, y: i64) -> Option<(i64, i64)> {
+    let best = FAR
+    let found: Option<(i64, i64)> = .None
+    for dy in -3i64..4 {
+        for dx in -3i64..4 {
+            let d = dx * dx + dy * dy
+            if d < best && l.is_open(x + dx, y + dy) {
+                best = d
+                found = .Some((x + dx, y + dy))
+            }
+        }
+    }
+    found
+}

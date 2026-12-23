@@ -1,0 +1,95 @@
+/// The few SDL3 calls the game needs, and the decoding of SDL's event bytes.
+namespace rpg.sdl
+
+// A plain `Ptr` must not be null, so anything C may leave out or fail to return is an `Option`.
+
+pub extern service Sdl {
+    fn init(flags: u32) -> bool = "SDL_Init";
+    fn quit() = "SDL_Quit";
+    fn error() -> std.ffi.CStr = "SDL_GetError";
+    fn ticks_ns() -> u64 = "SDL_GetTicksNS";
+    fn delay_ns(ns: u64) = "SDL_DelayPrecise";
+    fn create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<std.ffi.MutPtr<u8>> = "SDL_CreateWindow";
+    fn destroy_window(w: std.ffi.MutPtr<u8>) = "SDL_DestroyWindow";
+    fn set_fullscreen(w: std.ffi.MutPtr<u8>, on: bool) -> bool = "SDL_SetWindowFullscreen";
+    fn create_renderer(w: std.ffi.MutPtr<u8>, name: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.MutPtr<u8>> = "SDL_CreateRenderer";
+    fn set_vsync(r: std.ffi.MutPtr<u8>, every: i32) -> bool = "SDL_SetRenderVSync";
+    fn set_logical(r: std.ffi.MutPtr<u8>, w: i32, h: i32, mode: i32) -> bool = "SDL_SetRenderLogicalPresentation";
+    fn create_texture(r: std.ffi.MutPtr<u8>, format: u32, access: i32, w: i32, h: i32) -> Option<std.ffi.MutPtr<u8>> = "SDL_CreateTexture";
+    fn set_scale_mode(t: std.ffi.MutPtr<u8>, mode: i32) -> bool = "SDL_SetTextureScaleMode";
+    fn update_texture(t: std.ffi.MutPtr<u8>, area: Option<std.ffi.Ptr<u8>>, @ptr px: [u32], pitch: i32) -> bool = "SDL_UpdateTexture";
+    fn clear(r: std.ffi.MutPtr<u8>) -> bool = "SDL_RenderClear";
+    fn copy(r: std.ffi.MutPtr<u8>, t: std.ffi.MutPtr<u8>, src: Option<std.ffi.Ptr<u8>>, dst: Option<std.ffi.Ptr<u8>>) -> bool = "SDL_RenderTexture";
+    fn present(r: std.ffi.MutPtr<u8>) -> bool = "SDL_RenderPresent";
+    fn poll(@ptr mut ev: [u8]) -> bool = "SDL_PollEvent";
+    fn to_canvas(r: std.ffi.MutPtr<u8>, @ptr mut ev: [u8]) -> bool = "SDL_ConvertEventToRenderCoordinates";
+    fn open_audio(dev: u32, @ptr spec: [i32], callback: Option<std.ffi.Ptr<u8>>, data: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.MutPtr<u8>> = "SDL_OpenAudioDeviceStream";
+    fn resume_audio(s: std.ffi.MutPtr<u8>) -> bool = "SDL_ResumeAudioStreamDevice";
+    fn queued(s: std.ffi.MutPtr<u8>) -> i32 = "SDL_GetAudioStreamQueued";
+    fn put_audio(s: std.ffi.MutPtr<u8>, @ptr data: [f32], bytes: i32) -> bool = "SDL_PutAudioStreamData";
+}
+
+pub const INIT_AUDIO: u32 = 0x10
+pub const INIT_VIDEO: u32 = 0x20
+pub const RESIZABLE: u64 = 0x20
+pub const XRGB8888: u32 = 0x16161804
+pub const STREAMING: i32 = 1
+pub const LETTERBOX: i32 = 2
+pub const NEAREST: i32 = 0
+pub const PIXELART: i32 = 2
+pub const DEFAULT_SPEAKER: u32 = 0xffffffff
+pub const F32LE: i32 = 0x8120
+
+/// What an SDL event means to us.
+@derive(Copy)
+pub enum Event { None, Quit, FullScreen, Game { input: rpg.app.Input } }
+
+priv fn u32_at(b: Vec<u8>, i: u64) -> u32 {
+    b[i].to_u32() | (b[i + 1].to_u32() << 8u32) | (b[i + 2].to_u32() << 16u32) | (b[i + 3].to_u32() << 24u32)
+}
+
+priv fn f32_at(b: Vec<u8>, i: u64) -> f32 { std.f32.from_bits(u32_at(b, i)) }
+
+/// Offsets come from `SDL_events.h`: the payload follows a 24-byte header.
+pub fn decode(b: Vec<u8>) -> Event {
+    match u32_at(b, 0) {
+        0x100 => .Quit,
+        0x20f => Event.Game(.Release),
+        0x300 => {
+            // Byte 37 is set when the key is only repeating.
+            if b[37] != 0u8 { return .None }
+            key(u32_at(b, 24))
+        },
+        0x400 => Event.Game(rpg.app.Input.Mouse { x: f32_at(b, 28), y: f32_at(b, 32) }),
+        0x401 => match b[24] {
+            1 => Event.Game(.LeftDown),
+            3 => Event.Game(.RightDown),
+            _ => .None,
+        },
+        0x402 => match b[24] {
+            1 => Event.Game(.LeftUp),
+            3 => Event.Game(.RightUp),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+/// Scancodes name a place on the keyboard, so the keys stay put on other layouts.
+priv fn key(scancode: u32) -> Event {
+    let k: rpg.app.Key = match scancode {
+        12 => .Bag,
+        6 => .Sheet,
+        43 => .Map,
+        20 => .Life,
+        26 => .Mana,
+        40 => .Enter,
+        88 => .Enter,
+        41 => .Escape,
+        19 => .Pause,
+        11 => .Help,
+        68 => return .FullScreen,
+        _ => return .None,
+    }
+    Event.Game(rpg.app.Input.Press(k))
+}

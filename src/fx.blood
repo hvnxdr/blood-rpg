@@ -1,0 +1,145 @@
+/// Blood, sparks, floating numbers and screen shake. Nothing here changes the game.
+namespace rpg.fx
+
+@derive(Copy)
+pub struct Particle {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub ttl: f32
+    pub color: u32
+    pub glow: bool
+}
+
+pub struct Floater { pub x: f32, pub y: f32, pub t: f32, pub text: str, pub color: u32, pub big: bool }
+
+@derive(Copy)
+pub struct Stain { pub x: f32, pub y: f32, pub r: f32 }
+
+pub struct Fx {
+    pub parts: Vec<Particle> = []
+    pub floats: Vec<Floater> = []
+    pub stains: Vec<Stain> = []
+    pub shake: f32 = 0.0
+    /// A line of text across the middle of the screen.
+    pub notice: str = ""
+    pub notice_t: f32 = 0.0
+    rng: std.rand.Rng
+}
+
+pub fn Fx.new() -> Fx { Fx { rng: std.rand.seeded(77) } }
+
+priv fn Fx.burst(mut f: Fx, x: f32, y: f32, n: i64, speed: f32, color: u32, glow: bool) {
+    for _ in 0..n {
+        let a = f.rng.range_f32(0.0, 6.28)
+        let s = f.rng.range_f32(0.2, 1.0) * speed
+        f.parts.push(Particle {
+            x, y, z: f.rng.range_f32(0.4, 0.9),
+            vx: a.cos() * s, vy: a.sin() * s, vz: f.rng.range_f32(0.5, 3.0),
+            ttl: f.rng.range_f32(0.35, 0.9), color, glow,
+        })
+    }
+}
+
+priv fn Fx.stain(mut f: Fx, x: f32, y: f32, r: f32) {
+    if f.stains.len() >= 220 { let _ = try f.stains.remove(0) }
+    f.stains.push(Stain { x, y, r })
+}
+
+priv fn Fx.float(mut f: Fx, x: f32, y: f32, move text: str, color: u32, big: bool) {
+    f.floats.push(Floater { x, y, t: 0.0, text: move text, color, big })
+}
+
+pub fn Fx.say(mut f: Fx, move text: str) {
+    f.notice = move text
+    f.notice_t = 2.4
+}
+
+pub fn Fx.take(mut f: Fx, c: rpg.sim.Cue) {
+    let x = c.x
+    let y = c.y
+    match c.kind {
+        .Hit => {
+            f.burst(x, y, 7, 1.8, 0xb01818, false)
+            f.float(x, y, "${c.n}", 0xf0e8d8, false)
+        },
+        .Crit => {
+            f.burst(x, y, 16, 2.8, 0xc81c1c, false)
+            f.float(x, y, "${c.n}!", 0xffd040, true)
+            f.shake = std.f32.max(f.shake, 0.16)
+        },
+        .Kill => {
+            f.burst(x, y, 20, 2.6, 0x981212, false)
+            f.stain(x, y, f.rng.range_f32(0.35, 0.6))
+            f.stain(x + f.rng.range_f32(-0.4, 0.4), y + f.rng.range_f32(-0.4, 0.4), 0.22)
+        },
+        .WardenKill => {
+            f.burst(x, y, 90, 4.5, 0xc01818, false)
+            f.stain(x, y, 1.1)
+            f.shake = 0.6
+            f.say("The way out is open")
+        },
+        .Hurt => {
+            f.burst(x, y, 6, 1.6, 0xd02020, false)
+            f.float(x, y, "${c.n}", 0xff5040, false)
+            f.stain(x, y, 0.16)
+            f.shake = std.f32.max(f.shake, 0.12)
+        },
+        .BoltHit => f.burst(x, y, 10, 2.2, if c.n == 1 { 0xff5030 } else { 0xb8a888 }, c.n == 1),
+        .LevelUp => {
+            f.burst(x, y, 60, 3.0, 0xffd860, true)
+            f.say("Level ${c.n}! You have points to spend")
+        },
+        .Gold => f.float(x, y, "+${c.n} gold", 0xffd860, false),
+        .Wake => if c.n == 1 { f.say("The Crypt Warden wakes") } else {},
+        .Refuse => match c.n {
+            1 => f.say("The Warden still guards the way out"),
+            2 => f.say("Your bag is full"),
+            _ => {},
+        },
+        .Died => {
+            f.burst(x, y, 60, 3.2, 0xa01010, false)
+            f.stain(x, y, 0.9)
+            f.shake = 0.4
+        },
+        _ => {},
+    }
+}
+
+/// Embers that trail behind a flying bolt.
+pub fn Fx.trail(mut f: Fx, x: f32, y: f32) {
+    f.parts.push(Particle {
+        x, y, z: 0.6,
+        vx: f.rng.range_f32(-0.4, 0.4), vy: f.rng.range_f32(-0.4, 0.4), vz: f.rng.range_f32(0.0, 0.8),
+        ttl: 0.35, color: 0xff6030, glow: true,
+    })
+}
+
+pub fn Fx.tick(mut f: Fx, dt: f32) {
+    f.shake = std.f32.max(0.0, f.shake - dt)
+    f.notice_t = std.f32.max(0.0, f.notice_t - dt)
+    for p in mut f.parts {
+        p.ttl -= dt
+        p.vz -= (if p.glow { 2.0 } else { 9.0 }) * dt
+        p.z += p.vz * dt
+        if p.z < 0.0 {
+            p.z = 0.0
+            p.vx = 0.0
+            p.vy = 0.0
+        }
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+    }
+    f.parts.retain { p => p.ttl > 0.0 }
+    for t in mut f.floats { t.t += dt }
+    f.floats.retain { t => t.t < 0.9 }
+}
+
+/// How far to move the camera this frame.
+pub fn Fx.jolt(mut f: Fx) -> (f32, f32) {
+    let k = f.shake * 9.0
+    (f.rng.range_f32(0.0 - k, k + 0.001), f.rng.range_f32(0.0 - k, k + 0.001))
+}

@@ -1,0 +1,289 @@
+/// Characters are little 3D models made of capsules, drawn with a depth buffer into a
+/// small sprite each frame. That gives every pose and facing without any art files.
+namespace rpg.figure
+
+pub const SIZE: i64 = 112
+const MID: f32 = 56.0
+const FOOT: f32 = 84.0
+
+pub struct Figure {
+    col: Vec<u32>
+    depth: Vec<f32>
+    cos: f32 = 1.0
+    sin: f32 = 0.0
+    size: f32 = 1.0
+    /// How far the body has toppled, in radians.
+    fall_cos: f32 = 1.0
+    fall_sin: f32 = 0.0
+}
+
+/// A point on a body: forward, to the right, and up.
+@derive(Copy)
+pub struct P { pub f: f32, pub s: f32, pub u: f32 }
+
+pub fn p(f: f32, s: f32, u: f32) -> P { P { f, s, u } }
+
+pub fn Figure.new() -> Figure {
+    let n = (SIZE * SIZE).to_u64()
+    Figure { col: Vec.filled(n, 0u32), depth: Vec.filled(n, -1000.0f32) }
+}
+
+pub fn Figure.begin(mut g: Figure, face: f32, size: f32, fall: f32) {
+    for c in mut g.col { c = 0 }
+    for d in mut g.depth { d = -1000.0 }
+    g.cos = face.cos()
+    g.sin = face.sin()
+    g.size = size
+    g.fall_cos = fall.cos()
+    g.fall_sin = fall.sin()
+}
+
+/// Body space to sprite pixels plus depth towards the camera.
+priv fn Figure.project(g: Figure, q: P) -> (f32, f32, f32) {
+    let f = (q.f * g.fall_cos - q.u * g.fall_sin) * g.size
+    let u = (q.u * g.fall_cos + q.f * g.fall_sin) * g.size
+    let s = q.s * g.size
+    let x = f * g.cos - s * g.sin
+    let y = f * g.sin + s * g.cos
+    let lift = std.f32.max(u, 0.0)
+    (MID + (x - y) * 24.0, FOOT + (x + y) * 12.0 - lift * 29.4, (x + y) * 20.8 + lift * 17.0)
+}
+
+/// A capsule between two body points, with a radius (in body units) at each end.
+pub fn Figure.limb(mut g: Figure, a: P, b: P, ra: f32, rb: f32, color: u32) {
+    let k = 33.9 * g.size
+    let pa = g.project(a)
+    let pb = g.project(b)
+    g.capsule(pa, pb, std.f32.max(ra * k, 0.8), std.f32.max(rb * k, 0.8), color)
+}
+
+pub fn Figure.ball(mut g: Figure, a: P, r: f32, color: u32) { g.limb(a, a, r, r, color) }
+
+/// The same shape given straight in sprite pixels.
+pub fn Figure.capsule(mut g: Figure, a: (f32, f32, f32), b: (f32, f32, f32), ra: f32, rb: f32, color: u32) {
+    let big = std.f32.max(ra, rb) + 1.0
+    let x0 = std.num.clamp((std.f32.min(a.0, b.0) - big).to_i64(), 1, SIZE - 2)
+    let x1 = std.num.clamp((std.f32.max(a.0, b.0) + big).to_i64() + 1, 1, SIZE - 2)
+    let y0 = std.num.clamp((std.f32.min(a.1, b.1) - big).to_i64(), 1, SIZE - 2)
+    let y1 = std.num.clamp((std.f32.max(a.1, b.1) + big).to_i64() + 1, 1, SIZE - 2)
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let len2 = dx * dx + dy * dy
+    for y in y0..y1 + 1 {
+        for x in x0..x1 + 1 {
+            let qx = x.to_f32() + 0.5 - a.0
+            let qy = y.to_f32() + 0.5 - a.1
+            let t: f32 = if len2 < 0.001 { 0.0 } else { std.f32.min(std.f32.max((qx * dx + qy * dy) / len2, 0.0), 1.0) }
+            let r = ra + (rb - ra) * t
+            let ex = qx - dx * t
+            let ey = qy - dy * t
+            let d2 = ex * ex + ey * ey
+            if d2 >= r * r { continue }
+            let nz = (r * r - d2).sqrt()
+            let z = a.2 + (b.2 - a.2) * t + nz
+            let i = (y * SIZE + x).to_u64()
+            if z <= g.depth[i] { continue }
+            g.depth[i] = z
+            // Light from the upper left, cut into flat tones for a hand-pixelled look.
+            let lit = (0.0 - ex * 0.5 - ey * 0.62) / r + nz / r * 0.6
+            let grain: f32 = if (x + y) % 2 == 0 { 0.05 } else { -0.05 }
+            let tone = lit + grain
+            let shade: u32 = if tone > 0.86 { 330 } else if tone > 0.58 { 262 } else if tone > 0.25 { 200 } else if tone > -0.1 { 142 } else { 98 }
+            g.col[i] = rpg.gfx.scale(color, shade) | 0xff000000
+        }
+    }
+}
+
+/// Put the sprite on the canvas with its feet at `x, y`, wrapped in a dark outline.
+/// `tint` is mixed in by `k / 256`.
+pub fn Figure.draw(g: Figure, mut c: rpg.gfx.Canvas, x: i64, y: i64, tint: u32, k: u32, edge: u32) {
+    let ox = x - MID.to_i64()
+    let oy = y - FOOT.to_i64()
+    for v in 1..SIZE - 1 {
+        for u in 1..SIZE - 1 {
+            let i = (v * SIZE + u).to_u64()
+            if g.col[i] != 0 {
+                c.put(ox + u, oy + v, rpg.gfx.mix(g.col[i] & 0xffffff, tint, k))
+            } else if g.col[i - 1] != 0 || g.col[i + 1] != 0 || g.col[i - SIZE.to_u64()] != 0 || g.col[i + SIZE.to_u64()] != 0 {
+                c.put(ox + u, oy + v, edge)
+            }
+        }
+    }
+}
+
+const TAU: f32 = 6.2831853
+
+/// How a body is posed this frame.
+@derive(Copy)
+pub struct Pose {
+    pub walk: f32 = 0.0
+    pub moving: bool = false
+    /// Seconds, for breathing.
+    pub time: f32 = 0.0
+    /// Attack progress from 0 to 1, or below 0 when not attacking.
+    pub strike: f32 = -1.0
+    pub cast: f32 = -1.0
+}
+
+/// Arm angle through a swing: raise slowly, chop fast, then settle.
+priv fn chop(t: f32) -> f32 {
+    if t < 0.0 { return 0.35 }
+    if t < 0.4 { return 0.35 + t / 0.4 * 2.2 }
+    if t < 0.58 { return 2.55 - (t - 0.4) / 0.18 * 2.7 }
+    -0.15 + (t - 0.58) / 0.42 * 0.5
+}
+
+/// Two jointed legs. Returns the bob of the hips.
+priv fn Figure.legs(mut g: Figure, q: Pose, hip: f32, width: f32, r: f32, color: u32, boot: u32) -> f32 {
+    let bob: f32 = 0.0
+    for side in 0..2u64 {
+        let sg: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let ph = q.walk * TAU + (if side == 0 { 0.0 } else { TAU / 2.0 })
+        let swing: f32 = if q.moving { ph.sin() * 0.3 } else { sg * 0.06 }
+        let lift: f32 = if q.moving { std.f32.max(ph.cos(), 0.0) * 0.14 } else { 0.0 }
+        let foot = p(swing, sg * width, 0.05 + lift)
+        let knee = p(swing * 0.5 + 0.06, sg * width * 1.05, hip * 0.52 + lift * 0.5)
+        g.limb(p(0.0, sg * width * 0.8, hip), knee, r * 1.15, r, color)
+        g.limb(knee, foot, r, r * 0.85, boot)
+        g.limb(foot, p(foot.f + 0.09, foot.s, foot.u), r * 0.85, r * 0.75, boot)
+        if q.moving { bob = (ph.cos()).abs() * 0.04 }
+    }
+    bob
+}
+
+/// Which gear the hero shows. A `0` tier means the slot is empty.
+@derive(Copy)
+pub struct Outfit { pub weapon: u64 = 0, pub axe: bool = false, pub helm: u64 = 0, pub armor: u64 = 0, pub shield: u64 = 0 }
+
+pub fn hero(mut g: Figure, q: Pose, o: Outfit) {
+    let steel: u32 = 0x9aa3b0
+    let skin: u32 = 0xc99a72
+    let cloth: u32 = match o.armor { 0 => 0x7a5a3c, 1 => 0x8a6a44, 2 => 0x7c8490, _ => 0xa4adba }
+    let leg: u32 = if o.armor >= 3 { 0x7f8794 } else { 0x54402e }
+    let bob = g.legs(q, 0.5, 0.1, 0.075, leg, 0x3c2c20)
+    let breath = (q.time * 2.4).sin() * 0.012
+    let h = 0.5 + bob
+    let top = 0.9 + bob + breath
+    g.limb(p(0.0, 0.0, h), p(0.01, 0.0, top - 0.06), 0.125, 0.165, cloth)
+    g.limb(p(0.02, -0.08, h + 0.02), p(0.02, 0.08, h + 0.02), 0.09, 0.09, 0x2e2018)
+    // A red cape trails when walking.
+    let trail: f32 = if q.moving { -0.32 } else { -0.18 }
+    g.limb(p(-0.12, 0.0, top), p(trail, 0.0, 0.3 + bob), 0.1, 0.16, 0x8c1c1c)
+    for sg in [1.0f32, -1.0f32] {
+        g.ball(p(0.0, sg * 0.18, top), if o.armor >= 2 { 0.1 } else { 0.08 }, cloth)
+    }
+    let head = p(0.03, 0.0, top + 0.2)
+    g.ball(head, 0.105, skin)
+    match o.helm {
+        0 => g.ball(p(-0.02, 0.0, top + 0.235), 0.105, 0x3a2416),
+        1 => g.ball(p(-0.01, 0.0, top + 0.235), 0.115, 0x6e4c2c),
+        2 => g.ball(p(-0.005, 0.0, top + 0.23), 0.125, 0x7f8894),
+        _ => {
+            g.ball(p(0.0, 0.0, top + 0.21), 0.135, 0xb4bcc8)
+            g.limb(p(0.12, -0.05, top + 0.2), p(0.12, 0.05, top + 0.2), 0.02, 0.02, 0x181418)
+        },
+    }
+    // Weapon arm, on the hero's right.
+    let ang = if q.cast >= 0.0 { 0.2 } else { chop(q.strike) }
+    let sh = p(0.0, -0.2, top - 0.02)
+    let hand = p(ang.cos() * 0.3 * (if ang > 1.57 { 0.8 } else { 1.0 }), -0.2 + (if q.strike > 0.4 { 0.12 } else { 0.0 }), top - 0.2 + ang.sin() * 0.3)
+    let elbow = p(hand.f * 0.4 - 0.05, -0.25, (sh.u + hand.u) * 0.5 - 0.05)
+    g.limb(sh, elbow, 0.06, 0.055, cloth)
+    g.limb(elbow, hand, 0.055, 0.05, skin)
+    if o.weapon > 0 {
+        let long = 0.42 + o.weapon.to_f32() * 0.05
+        let wa = ang + 0.55
+        let tip = p(hand.f + wa.cos() * long, hand.s, hand.u + wa.sin() * long)
+        if o.axe {
+            g.limb(hand, tip, 0.022, 0.022, 0x6a4a2c)
+            let neck = p(hand.f + wa.cos() * long * 0.82, hand.s, hand.u + wa.sin() * long * 0.82)
+            g.limb(neck, p(neck.f + wa.sin() * 0.12, neck.s, neck.u - wa.cos() * 0.12), 0.05, 0.085, steel)
+        } else {
+            g.limb(hand, tip, 0.03, 0.016, 0xc6ced8)
+            g.limb(p(hand.f + 0.03, hand.s - 0.07, hand.u + 0.03), p(hand.f + 0.03, hand.s + 0.07, hand.u + 0.03), 0.02, 0.02, 0xa8843c)
+        }
+    }
+    // Off hand. It thrusts forward to cast.
+    let out: f32 = if q.cast >= 0.0 { 0.18 + (q.cast * 3.14).sin() * 0.28 } else { 0.14 }
+    let off = p(out, 0.24, top - 0.24 + (if q.cast >= 0.0 { 0.2 } else { 0.0 }))
+    g.limb(p(0.0, 0.2, top - 0.02), off, 0.06, 0.05, cloth)
+    if q.cast >= 0.0 { g.ball(p(out + 0.1, 0.22, off.u), 0.05 + q.cast * 0.05, 0xff4040) }
+    if o.shield > 0 && q.cast < 0.0 {
+        let r = 0.1 + o.shield.to_f32() * 0.022
+        g.limb(p(0.2, 0.27, off.u - r * 0.9), p(0.2, 0.27, off.u + r * 0.6), r * 0.8, r, 0x6b4a2a)
+        g.ball(p(0.2 + r * 0.8, 0.29, off.u), 0.05, steel)
+    }
+}
+
+pub fn skeleton(mut g: Figure, q: Pose, archer: bool, bone: u32) {
+    let bob = g.legs(q, 0.48, 0.09, 0.035, bone, bone)
+    let top = 0.86 + bob
+    let dark = rpg.gfx.scale(bone, 150)
+    g.limb(p(0.0, -0.07, 0.48 + bob), p(0.0, 0.07, 0.48 + bob), 0.055, 0.055, dark)
+    g.limb(p(0.0, 0.0, 0.5 + bob), p(0.0, 0.0, top + 0.05), 0.03, 0.03, dark)
+    for i in 0..3u64 {
+        let u = 0.62 + bob + i.to_f32() * 0.09
+        let w = 0.09 + i.to_f32() * 0.018
+        g.limb(p(0.04, 0.0 - w, u), p(0.04, w, u), 0.032, 0.032, bone)
+    }
+    g.ball(p(0.03, 0.0, top + 0.17), 0.098, bone)
+    g.limb(p(0.07, 0.0, top + 0.09), p(0.09, 0.0, top + 0.08), 0.05, 0.05, bone)
+    for sg in [1.0f32, -1.0f32] {
+        g.ball(p(0.1, sg * 0.042, top + 0.175), 0.028, if archer { 0x60c0ff } else { 0xff5030 })
+    }
+    if archer {
+        let pull: f32 = if q.strike >= 0.0 { std.f32.min(q.strike * 2.0, 1.0) * 0.2 } else { 0.0 }
+        let grip = p(0.34, 0.1, top - 0.1)
+        g.limb(p(0.0, 0.14, top), grip, 0.035, 0.03, bone)
+        g.limb(p(0.0, -0.14, top), p(0.26 - pull, 0.02, top - 0.1), 0.035, 0.03, bone)
+        g.limb(grip, p(0.26, 0.1, top + 0.24), 0.026, 0.018, 0x7a5230)
+        g.limb(grip, p(0.26, 0.1, top - 0.44), 0.026, 0.018, 0x7a5230)
+        if q.strike >= 0.0 { g.limb(p(0.2 - pull, 0.07, top - 0.1), p(0.48 - pull, 0.1, top - 0.1), 0.014, 0.014, 0xd8d0b8) }
+        return
+    }
+    let ang = chop(q.strike)
+    let hand = p(ang.cos() * 0.3, -0.16, top - 0.18 + ang.sin() * 0.3)
+    g.limb(p(0.0, -0.15, top), hand, 0.035, 0.03, bone)
+    let wa = ang + 0.6
+    g.limb(hand, p(hand.f + wa.cos() * 0.42, hand.s, hand.u + wa.sin() * 0.42), 0.028, 0.018, 0x8e7a62)
+    g.limb(p(0.0, 0.15, top), p(0.16, 0.2, top - 0.3), 0.035, 0.03, bone)
+}
+
+/// A hunched thing that runs on bent legs and rakes with its claws.
+pub fn ghoul(mut g: Figure, q: Pose, hide: u32) {
+    let bob = g.legs(q, 0.42, 0.12, 0.055, hide, hide)
+    let dark = rpg.gfx.scale(hide, 170)
+    g.limb(p(-0.08, 0.0, 0.44 + bob), p(0.14, 0.0, 0.74 + bob), 0.13, 0.17, hide)
+    for i in 0..3u64 {
+        let t = i.to_f32() * 0.09
+        g.limb(p(-0.14 + t, 0.0, 0.62 + t + bob), p(-0.24 + t, 0.0, 0.7 + t + bob), 0.03, 0.012, 0xd8c8a0)
+    }
+    g.limb(p(0.24, 0.0, 0.84 + bob), p(0.34, 0.0, 0.78 + bob), 0.11, 0.07, hide)
+    for sg in [1.0f32, -1.0f32] {
+        g.ball(p(0.33, sg * 0.05, 0.87 + bob), 0.026, 0xffe040)
+        g.limb(p(0.2, sg * 0.08, 0.9 + bob), p(0.12, sg * 0.16, 1.02 + bob), 0.035, 0.012, dark)
+        let rake: f32 = if q.strike >= 0.0 { chop(q.strike) * 0.2 } else { (q.walk * TAU + sg).sin() * 0.05 }
+        let hand = p(0.36, sg * 0.2, 0.4 + rake + bob)
+        g.limb(p(0.12, sg * 0.18, 0.74 + bob), hand, 0.055, 0.045, hide)
+        g.limb(hand, p(hand.f + 0.12, hand.s, hand.u - 0.03), 0.02, 0.01, 0xe8e0c8)
+    }
+}
+
+pub fn brute(mut g: Figure, q: Pose, hide: u32, warden: bool) {
+    let bob = g.legs(q, 0.4, 0.15, 0.1, rpg.gfx.scale(hide, 190), 0x3a2a26)
+    let breath = (q.time * 1.8).sin() * 0.015
+    g.limb(p(0.04, 0.0, 0.5 + bob), p(0.02, 0.0, 0.78 + bob + breath), 0.23, 0.2, hide)
+    g.limb(p(0.04, -0.12, 0.42 + bob), p(0.04, 0.12, 0.42 + bob), 0.13, 0.13, 0x4a3022)
+    g.ball(p(0.1, 0.0, 1.02 + bob), 0.1, hide)
+    for sg in [1.0f32, -1.0f32] {
+        g.ball(p(0.0, sg * 0.24, 0.88 + bob), 0.12, if warden { 0x5c6470 } else { hide })
+        g.ball(p(0.18, sg * 0.04, 1.04 + bob), 0.022, if warden { 0xff3020 } else { 0xffd040 })
+        if warden { g.limb(p(0.06, sg * 0.08, 1.08 + bob), p(0.02, sg * 0.22, 1.28 + bob), 0.04, 0.012, 0xe0d4b4) }
+    }
+    let ang = chop(q.strike)
+    let hand = p(ang.cos() * 0.36, -0.26, 0.68 + ang.sin() * 0.34 + bob)
+    g.limb(p(0.0, -0.26, 0.86 + bob), hand, 0.09, 0.08, hide)
+    let wa = ang + 0.5
+    g.limb(hand, p(hand.f + wa.cos() * 0.5, hand.s, hand.u + wa.sin() * 0.5), 0.035, if warden { 0.12 } else { 0.09 }, if warden { 0x6c7480 } else { 0x6a4626 })
+    g.limb(p(0.0, 0.26, 0.86 + bob), p(0.2, 0.3, 0.5 + bob), 0.09, 0.08, hide)
+}
