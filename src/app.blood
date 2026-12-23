@@ -73,6 +73,7 @@ priv fn App.restart(mut a: App) {
 
 pub fn App.pause(mut a: App) {
     a.paused = true
+    a.help = false
     a.pick = 0
     a.held = .None
     a.right = false
@@ -80,7 +81,7 @@ pub fn App.pause(mut a: App) {
 
 // ---- Pause menu ----
 
-const MENU: [str; 3] = ["Resume", "New crypt", "Quit game"]
+const MENU: [str; 4] = ["Resume", "Controls", "New crypt", "Quit game"]
 const MENU_X: i64 = 250
 const MENU_Y: i64 = 146
 const MENU_W: i64 = 140
@@ -98,18 +99,25 @@ priv fn App.menu_at(a: App) -> Option<u64> {
 priv fn App.choose(mut a: App, line: u64) {
     match line {
         0 => a.paused = false,
-        1 => a.restart(),
+        1 => a.help = true,
+        2 => a.restart(),
         _ => a.quit = true,
     }
 }
 
 /// While paused, only the menu listens.
 priv fn App.menu_input(mut a: App, i: Input) {
+    // The guide covers the menu; any click or key goes back to it.
+    if a.help {
+        if i is .LeftDown | .Press(_) { a.help = false }
+        return
+    }
     match i {
         .LeftDown => if a.menu_at() is .Some(line) { a.choose(line) } else {},
         .Press(key) => match key {
             .Escape | .Pause => a.paused = false,
             .Enter => a.choose(a.pick),
+            .Help => a.help = true,
             .Up => a.pick = (a.pick + MENU.len() - 1) % MENU.len(),
             .Down => a.pick = (a.pick + 1) % MENU.len(),
             _ => {},
@@ -120,7 +128,7 @@ priv fn App.menu_input(mut a: App, i: Input) {
 
 priv fn App.draw_menu(a: App, mut c: rpg.gfx.Canvas) {
     c.shade(0, 0, rpg.gfx.W, rpg.gfx.H, 0, 140u32)
-    window(mut c, 230, 100, 180, 126)
+    window(mut c, 230, 100, 180, 150)
     c.text_mid(320, 114, "Paused", 0xffe0a0, 2)
     for i in 0..MENU.len() {
         let y = MENU_Y + i.to_i64() * MENU_STEP
@@ -460,6 +468,8 @@ priv fn App.hud(mut a: App, mut c: rpg.gfx.Canvas) {
         c.text_mid(320, 326, "${h.points} points to spend - press C", if (a.time * 4.0).sin() > 0.0 { 0xffe070 } else { 0xb89838 }, 1)
     }
 
+    let _ = c.text(458, 348, "H: controls", 0x9a8460, 1)
+
     // What the mouse is on.
     if a.game.find(a.hover_mon) is .Some(i) {
         let m = a.game.mons[i]
@@ -708,6 +718,7 @@ pub fn App.draw(mut a: App, mut c: rpg.gfx.Canvas) {
     if a.bag_open { a.bag_panel(mut c) }
     if a.sheet_open { a.sheet_panel(mut c) }
     a.tooltip(mut c)
-    if a.game.phase != .Playing { a.end_screen(mut c) } else if a.help { help_box(mut c) }
+    if a.game.phase != .Playing { a.end_screen(mut c) }
     if a.paused { a.draw_menu(mut c) }
+    if a.help && (a.paused || a.game.phase == .Playing) { help_box(mut c) }
 }

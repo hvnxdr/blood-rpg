@@ -23,7 +23,7 @@ blood build -o build/blood-rpg
 | Q / W | Life / mana potion |
 | I / C / Tab | Inventory / character / map |
 | Esc / P | Pause menu: resume, new crypt or quit |
-| F11 / H | Full screen / help |
+| F11 / H | Full screen / show the controls (also in the pause menu) |
 
 ## Develop
 

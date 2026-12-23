@@ -166,10 +166,11 @@ test "the pause menu resumes, restarts and quits" {
     assert !a.paused && a.seed == seed
     a.pause()
     press(mut a, .Down)
+    press(mut a, .Down)
     press(mut a, .Enter)
     assert !a.paused && a.seed != seed
     a.pause()
-    mouse(mut a, 320, 204)
+    mouse(mut a, 320, 228)
     a.input(.LeftDown)
     assert a.quit
 }
@@ -212,4 +213,22 @@ test "shift and space are decoded" {
     let s = event(0x300)
     u32_into(mut s, 24, 44)
     assert rpg.sdl.decode(s) is .Game(rpg.app.Input.Press(.Dodge))
+}
+
+test "the controls guide can be opened again after closing it" {
+    let a = rpg.app.App.new(3)
+    press(mut a, .Help)
+    assert !a.help
+    press(mut a, .Help)
+    assert a.help && !a.paused
+    // From the pause menu, closing the guide goes back to the menu.
+    a.pause()
+    assert !a.help
+    mouse(mut a, 320, 180)
+    a.input(.LeftDown)
+    assert a.help && a.paused
+    press(mut a, .Escape)
+    assert !a.help && a.paused
+    press(mut a, .Escape)
+    assert !a.paused
 }
